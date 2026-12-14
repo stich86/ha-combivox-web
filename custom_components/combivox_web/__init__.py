@@ -73,6 +73,9 @@ from .const import (
     DEFAULT_SCAN_INTERVAL,
     CONF_COMMAND_TYPES_AS_CONTROLS,
     DATA_COMMAND_TYPES_AS_CONTROLS,
+    CONF_CLIMA_SCAN_INTERVAL,
+    CLIMA_SCAN_INTERVAL,
+    DATA_CLIMA_COORDINATOR,
 )
 
 CONFIG_SCHEMA = vol.Schema({DOMAIN: vol.Schema({})}, extra=vol.ALLOW_EXTRA)
@@ -546,6 +549,14 @@ async def options_update_listener(hass: HomeAssistant, config_entry: ConfigEntry
             _LOGGER.info("Command types shown as controls changed - reloading config entry")
             hass.config_entries.async_schedule_reload(config_entry.entry_id)
             return
+
+    # Thermostat poll interval: applied live to the clima coordinator
+    clima_coordinator = entry_data.get(DATA_CLIMA_COORDINATOR)
+    if clima_coordinator is not None:
+        clima_interval = config_entry.options.get(CONF_CLIMA_SCAN_INTERVAL, CLIMA_SCAN_INTERVAL) or CLIMA_SCAN_INTERVAL
+        if clima_coordinator.update_interval != timedelta(seconds=clima_interval):
+            _LOGGER.info("Thermostat poll interval changed to %d seconds", clima_interval)
+            clima_coordinator.update_interval = timedelta(seconds=clima_interval)
 
     # Get coordinator (required for scan interval updates)
     coordinator = hass.data.get(DOMAIN, {}).get(config_entry.entry_id, {}).get(DATA_COORDINATOR)

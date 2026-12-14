@@ -1,6 +1,6 @@
 """Thermostats (Combivox "clima") as climate entities.
 
-Read: reqClima.cgi?id=43&req=255 every CLIMA_SCAN_INTERVAL seconds (all
+Read: reqClima.cgi?id=43&req=255 every clima_scan_interval seconds (option, all
 ambients in one request) plus one reqClima.cgi?id=45&req=N per cycle in
 rotation for the setpoint (all of them on the first cycle).
 Write: execClima.xml with the new setpoint. The web interface cannot switch a
@@ -38,6 +38,8 @@ from .const import (
     DATA_CONFIG,
     AMBIENT_TYPE_CLIMA,
     CLIMA_SCAN_INTERVAL,
+    CONF_CLIMA_SCAN_INTERVAL,
+    DATA_CLIMA_COORDINATOR,
     CLIMA_MIN_TEMP,
     CLIMA_MAX_TEMP,
     CLIMA_TEMP_STEP,
@@ -64,7 +66,10 @@ async def async_setup_entry(
         _LOGGER.info("No thermostat ambients on this panel")
         return
 
-    coordinator = CombivoxClimaCoordinator(hass, client, [a["ambient_id"] for a in ambients])
+    interval = entry.options.get(CONF_CLIMA_SCAN_INTERVAL, CLIMA_SCAN_INTERVAL) or CLIMA_SCAN_INTERVAL
+    coordinator = CombivoxClimaCoordinator(hass, client, [a["ambient_id"] for a in ambients], interval)
+    # Kept so an options change can update the interval without a reload
+    hass.data[DOMAIN][entry.entry_id][DATA_CLIMA_COORDINATOR] = coordinator
     # Not async_config_entry_first_refresh: a busy panel must not fail the
     # platform; entities stay unavailable until the first successful poll
     await coordinator.async_refresh()
@@ -80,12 +85,13 @@ async def async_setup_entry(
 class CombivoxClimaCoordinator(DataUpdateCoordinator):
     """Polls the thermostats, separately from the 5-second alarm status."""
 
-    def __init__(self, hass: HomeAssistant, client: CombivoxWebClient, ambient_ids: List[int]):
+    def __init__(self, hass: HomeAssistant, client: CombivoxWebClient, ambient_ids: List[int],
+                 scan_interval: int = CLIMA_SCAN_INTERVAL):
         super().__init__(
             hass,
             _LOGGER,
             name="Combivox Clima",
-            update_interval=timedelta(seconds=CLIMA_SCAN_INTERVAL),
+            update_interval=timedelta(seconds=scan_interval),
         )
         self.client = client
         self._ambient_ids = ambient_ids

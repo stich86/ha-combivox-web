@@ -40,6 +40,10 @@ from .const import (
     CONF_MACRO_DISARM,
     CONF_COMMAND_TYPES_AS_CONTROLS,
     COMMAND_TYPE_TO_ICON,
+    CONF_CLIMA_SCAN_INTERVAL,
+    CLIMA_SCAN_INTERVAL,
+    CLIMA_SCAN_INTERVAL_MIN,
+    CLIMA_SCAN_INTERVAL_MAX,
     DEFAULT_SCAN_INTERVAL,
     ARM_MODE_NORMAL,
     ARM_MODE_IMMEDIATE,
@@ -127,6 +131,10 @@ class CombivoxOptionsFlowHandler(config_entries.OptionsFlow):
             vol.Optional(CONF_SCAN_INTERVAL, default=options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)): vol.All(vol.Coerce(int), vol.Range(min=1, max=300)),
             vol.Optional(CONF_ENABLE_CUSTOM_BYPASS, default=options.get(CONF_ENABLE_CUSTOM_BYPASS, False)): bool,
             vol.Optional(
+                CONF_CLIMA_SCAN_INTERVAL,
+                default=options.get(CONF_CLIMA_SCAN_INTERVAL, CLIMA_SCAN_INTERVAL),
+            ): vol.All(vol.Coerce(int), vol.Range(min=CLIMA_SCAN_INTERVAL_MIN, max=CLIMA_SCAN_INTERVAL_MAX)),
+            vol.Optional(
                 CONF_COMMAND_TYPES_AS_CONTROLS,
                 default=[str(t) for t in options.get(CONF_COMMAND_TYPES_AS_CONTROLS, []) or []],
             ): SelectSelector(SelectSelectorConfig(
@@ -201,6 +209,7 @@ class CombivoxOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_MACRO_CUSTOM_BYPASS: macro_custom_bypass,
                 CONF_MACRO_DISARM: macro_name_to_id(user_input.get(CONF_MACRO_DISARM, "")),
                 CONF_COMMAND_TYPES_AS_CONTROLS: to_int_list(self._general_data.get(CONF_COMMAND_TYPES_AS_CONTROLS, [])),
+                CONF_CLIMA_SCAN_INTERVAL: self._general_data.get(CONF_CLIMA_SCAN_INTERVAL, CLIMA_SCAN_INTERVAL),
             }
             return self.async_create_entry(title="", data=result)
 

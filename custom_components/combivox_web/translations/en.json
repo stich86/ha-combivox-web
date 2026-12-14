@@ -32,13 +32,15 @@
           "code": "Master PIN Code",
           "scan_interval": "Status Poll Interval (seconds)",
           "enable_custom_bypass": "Enable custom bypass",
-          "command_types_as_controls": "Command types shown as controls"
+          "command_types_as_controls": "Command types shown as controls",
+          "clima_scan_interval": "Thermostat poll interval (seconds)"
         },
         "data_description": {
           "code": "Master PIN code for arm/disarm operations",
           "scan_interval": "Status polling interval in seconds (default: 5, recommended range: 3-20)",
           "enable_custom_bypass": "Check this box to show the Custom Bypass configuration",
-          "command_types_as_controls": "Command switches of these types appear as normal controls (dashboard, voice assistants). The others stay in the device configuration section. The type is the icon set on the panel for each command."
+          "command_types_as_controls": "Command switches of these types appear as normal controls (dashboard, voice assistants). The others stay in the device configuration section. The type is the icon set on the panel for each command.",
+          "clima_scan_interval": "How often thermostat temperatures are read (10-600 s, default 30). Each poll reads all ambients plus the setpoint of one ambient in rotation."
         }
       },
       "modes": {

@@ -114,7 +114,11 @@ EXECCLIMA_URL = "/execClima.xml"          # POST nCmd=<thermostat>&idc=49&val=<s
 EXECCLIMA_SUCCESS_BS = "0D"               # execClima <bs>: 0D = accepted (execCmd uses 05)
 AMBIENT_TYPE_CLIMA = 1                    # ambient type bit0: thermostat can be controlled
 AMBIENT_LABELS_CHUNK = 4                  # max ambient ids per labelAmbienti.xml request
-CLIMA_SCAN_INTERVAL = 30                  # seconds between thermostat polls
+CLIMA_SCAN_INTERVAL = 30                  # default seconds between thermostat polls
+CONF_CLIMA_SCAN_INTERVAL = "clima_scan_interval"  # option: thermostat poll interval (s)
+CLIMA_SCAN_INTERVAL_MIN = 10
+CLIMA_SCAN_INTERVAL_MAX = 600
+DATA_CLIMA_COORDINATOR = "clima_coordinator"      # hass.data key
 CLIMA_MIN_TEMP = 5.0                      # web UI limits: 10..68 half degrees
 CLIMA_MAX_TEMP = 34.0
 CLIMA_TEMP_STEP = 0.5

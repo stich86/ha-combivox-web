@@ -32,13 +32,15 @@
           "code": "Codice PIN Master",
           "scan_interval": "Intervallo Polling Stato (secondi)",
           "enable_custom_bypass": "Abilita Esclusione Personalizzata",
-          "command_types_as_controls": "Tipi di comando come controlli principali"
+          "command_types_as_controls": "Tipi di comando come controlli principali",
+          "clima_scan_interval": "Intervallo polling termostati (secondi)"
         },
         "data_description": {
           "code": "Codice PIN master per operazioni di inserimento/disinserimento",
           "scan_interval": "Intervallo di polling stato in secondi (predefinito: 5, range consigliato: 3-20)",
           "enable_custom_bypass": "Seleziona per mostrare la configurazione Esclusione Personalizzata",
-          "command_types_as_controls": "Gli switch dei comandi di questi tipi compaiono come controlli normali (dashboard, assistenti vocali). Gli altri restano nella sezione Configurazione del dispositivo. Il tipo è l'icona impostata in centrale per ogni comando."
+          "command_types_as_controls": "Gli switch dei comandi di questi tipi compaiono come controlli normali (dashboard, assistenti vocali). Gli altri restano nella sezione Configurazione del dispositivo. Il tipo è l'icona impostata in centrale per ogni comando.",
+          "clima_scan_interval": "Ogni quanto leggere le temperature dei termostati (10-600 s, predefinito 30). Ogni lettura prende tutti gli ambienti più il setpoint di un ambiente a rotazione."
         }
       },
       "modes": {
