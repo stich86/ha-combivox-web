@@ -405,13 +405,23 @@ class CombivoxWebClient:
             url = f"{self.base_url}{NUMMACRO_URL}"
             _LOGGER.debug("Downloading numMacro.xml: URL=%s", url)
 
-            async with session.get(url, headers=headers, timeout=self.timeout) as response:
-                if response.status != 200:
-                    _LOGGER.error("Failed to download numMacro.xml: status %d", response.status)
-                    return None
+            # Retry also on transport errors (corrupted HTTP status line, timeouts)
+            text = None
+            for attempt in range(1, 4):
+                try:
+                    async with session.get(url, headers=headers, timeout=self.timeout) as response:
+                        if response.status == 200:
+                            text = await response.text()
+                            _LOGGER.debug("Downloaded numMacro.xml successfully (%d bytes)", len(text))
+                            break
+                        _LOGGER.warning("numMacro.xml attempt %d failed: status %d", attempt, response.status)
+                except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                    _LOGGER.warning("numMacro.xml attempt %d failed: %s", attempt, e)
+                await asyncio.sleep(1)
 
-                text = await response.text()
-                _LOGGER.debug("Downloaded numMacro.xml successfully (%d bytes)", len(text))
+            if text is None:
+                _LOGGER.error("Failed to download numMacro.xml after 3 attempts")
+                return None
 
             # Parse macro IDs
             macro_ids = self._parser.parse_macro_ids(text)
@@ -442,15 +452,18 @@ class CombivoxWebClient:
                              attempt, max_retries, labels_url, headers_with_referer.get("Referer"),
                              cookie, payload)
 
-                async with session.post(labels_url, headers=headers_with_referer, data=payload, timeout=self.timeout) as response:
-                    if response.status == 200:
-                        text = await response.text()
-                        _LOGGER.info("Downloaded macro labels successfully on attempt %d (%d bytes)", attempt, len(text))
-                        break
-                    else:
+                try:
+                    async with session.post(labels_url, headers=headers_with_referer, data=payload, timeout=self.timeout) as response:
+                        if response.status == 200:
+                            text = await response.text()
+                            _LOGGER.info("Downloaded macro labels successfully on attempt %d (%d bytes)", attempt, len(text))
+                            break
                         _LOGGER.warning("Attempt %d failed: status %d", attempt, response.status)
-                        if attempt < max_retries:
-                            await asyncio.sleep(1)  # Wait 1 second between retries
+                except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                    # e.g. corrupted HTTP status line from the panel: retry instead of aborting
+                    _LOGGER.warning("Attempt %d failed: %s", attempt, e)
+                if attempt < max_retries:
+                    await asyncio.sleep(1)  # Wait 1 second between retries
 
             if text is None:
                 _LOGGER.warning("Failed to download macro labels after %d attempts (using IDs only)", max_retries)
@@ -525,13 +538,25 @@ class CombivoxWebClient:
             url = f"{self.base_url}{NUMCOMANDIPROG_URL}"
             _LOGGER.debug("Downloading numComandiProg.xml: URL=%s", url)
 
-            async with session.get(url, headers=headers, timeout=self.timeout) as response:
-                if response.status != 200:
-                    _LOGGER.error("Failed to download numComandiProg.xml: status %d", response.status)
-                    return None
+            # Retry also on transport errors: some panels occasionally send a
+            # corrupted HTTP status line (e.g. b'\x02\x04\x02\x18/1.1 200 OK'),
+            # which aiohttp raises as ClientResponseError instead of a status.
+            text = None
+            for attempt in range(1, 4):
+                try:
+                    async with session.get(url, headers=headers, timeout=self.timeout) as response:
+                        if response.status == 200:
+                            text = await response.text()
+                            _LOGGER.debug("Downloaded numComandiProg.xml successfully (%d bytes)", len(text))
+                            break
+                        _LOGGER.warning("numComandiProg.xml attempt %d failed: status %d", attempt, response.status)
+                except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                    _LOGGER.warning("numComandiProg.xml attempt %d failed: %s", attempt, e)
+                await asyncio.sleep(1)
 
-                text = await response.text()
-                _LOGGER.debug("Downloaded numComandiProg.xml successfully (%d bytes)", len(text))
+            if text is None:
+                _LOGGER.error("Failed to download numComandiProg.xml after 3 attempts")
+                return None
 
             # Parse command IDs
             command_ids = self._parser.parse_command_ids(text)
@@ -562,15 +587,18 @@ class CombivoxWebClient:
                              attempt, max_retries, labels_url, headers_with_referer.get("Referer"),
                              cookie, payload)
 
-                async with session.post(labels_url, headers=headers_with_referer, data=payload, timeout=self.timeout) as response:
-                    if response.status == 200:
-                        text = await response.text()
-                        _LOGGER.info("Downloaded command labels successfully on attempt %d (%d bytes)", attempt, len(text))
-                        break
-                    else:
+                try:
+                    async with session.post(labels_url, headers=headers_with_referer, data=payload, timeout=self.timeout) as response:
+                        if response.status == 200:
+                            text = await response.text()
+                            _LOGGER.info("Downloaded command labels successfully on attempt %d (%d bytes)", attempt, len(text))
+                            break
                         _LOGGER.warning("Attempt %d failed: status %d", attempt, response.status)
-                        if attempt < max_retries:
-                            await asyncio.sleep(1)  # Wait 1 second between retries
+                except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                    # e.g. corrupted HTTP status line from the panel: retry instead of aborting
+                    _LOGGER.warning("Attempt %d failed: %s", attempt, e)
+                if attempt < max_retries:
+                    await asyncio.sleep(1)  # Wait 1 second between retries
 
             if text is None:
                 _LOGGER.warning("Failed to download command labels after %d attempts (using IDs only)", max_retries)
