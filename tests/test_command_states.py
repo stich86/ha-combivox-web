@@ -142,6 +142,11 @@ class CommandLabelTests(unittest.TestCase):
         self.assertEqual(commands[0]["command_name"], "CAMERETTA 1_U")
         self.assertEqual(commands[1]["command_name"], "BAGN�O")
         self.assertEqual(commands[2]["command_name"], "POMPA RICIRCOLO")
+        self.assertEqual([c["icon_type"] for c in commands], [6, 6, 5])
+
+    def test_label_without_type(self):
+        commands = Parser.parse_command_labels('<response>4C554345~|</response>', [7])
+        self.assertIsNone(commands[0]["icon_type"])
 
 
 if __name__ == '__main__':

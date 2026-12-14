@@ -1,7 +1,7 @@
 """Switches for Combivox Amica Web integration."""
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
@@ -11,7 +11,7 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .base import CombivoxWebClient
-from .const import DOMAIN, DATA_COORDINATOR, DATA_CONFIG
+from .const import DOMAIN, DATA_COORDINATOR, DATA_CONFIG, COMMAND_TYPE_TO_ICON, COMMAND_DEFAULT_ICON
 from .coordinator import CombivoxDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -50,7 +50,8 @@ async def async_setup_entry(
                     client,
                     device_info,
                     command_id,
-                    command_name
+                    command_name,
+                    command.get("icon_type")
                 ))
 
     _LOGGER.info("Adding %d command switches", len(entities))
@@ -66,7 +67,8 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
         client: CombivoxWebClient,
         device_info: Dict[str, Any],
         command_id: int,
-        command_name: str
+        command_name: str,
+        icon_type: Optional[int] = None
     ):
         """Initialize the command switch."""
         super().__init__(coordinator)
@@ -86,8 +88,8 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
         self._attr_device_info = device_info
         self._attr_entity_category = EntityCategory.CONFIG
 
-        # Set icon for switch
-        self._attr_icon = "mdi:toggle-switch"
+        # Icon from the command type configured on the panel (same as web UI)
+        self._attr_icon = COMMAND_TYPE_TO_ICON.get(icon_type, COMMAND_DEFAULT_ICON)
 
     async def async_added_to_hass(self) -> None:
         """When entity is added to hass."""

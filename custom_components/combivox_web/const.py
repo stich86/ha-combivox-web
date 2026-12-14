@@ -106,6 +106,23 @@ JSCRIPT4_URL = "/jscript4.js"    # outN / outRfN (command counts)
 # the panel web UI show "COMANDO NON ESEGUITO!")
 EXECCMD_SUCCESS_BS = "05"
 
+# Command type after "~" in labelComandi.xml: only selects the icon in the
+# panel web UI (jscript4.js bCmds); it does not change the command behaviour.
+COMMAND_TYPE_TO_ICON = {
+    1: "mdi:lightbulb",          # Luci
+    2: "mdi:gate",               # Cancello
+    3: "mdi:radiator",           # Riscaldamento
+    4: "mdi:air-conditioner",    # Condizionatore
+    5: "mdi:sprinkler",          # Irrigatore
+    6: "mdi:window-shutter",     # Tapparella
+    7: "mdi:garage",             # Serranda
+    8: "mdi:thermostat",         # Termostato
+    9: "mdi:door",               # Porta
+    10: "mdi:bell",              # Chime
+    11: "mdi:thermostat",        # Termostato
+}
+COMMAND_DEFAULT_ICON = "mdi:toggle-switch"
+
 # Trouble ID to description mapping (from labelTrouble.xml t0-t15)
 TROUBLE_ID_TO_DESCRIPTION = {
     0: {"en": "Panel tamper", "it": "Tamper centrale"},

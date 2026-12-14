@@ -55,6 +55,7 @@ class LabelChunkTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(payloads, ['comandi=1;2;3;161;', 'comandi=162;163;164;165;', 'comandi=166;'])
         self.assertEqual([c["command_id"] for c in commands], [1, 2, 3, 161, 162, 163, 164, 165, 166])
         self.assertEqual(commands[3]["command_name"], "CMD 161")
+        self.assertEqual(commands[3]["icon_type"], 6)
 
     async def test_failed_chunk_keeps_cached_names_only_for_that_chunk(self):
         client, _ = self.client(fail_chunk_with=161)

@@ -944,14 +944,17 @@ class CombivoxXMLParser:
 
         The XML response has a <response> tag with pipe-separated hex-encoded commands.
         Format: <response>HEX_NAME1~type1|HEX_NAME2~type2|HEX_NAME3~type3|...</response>
-        Type can be: 2 (impulsivo/button) or 6 (bistabile/switch)
+        The type is the icon shown by the panel web UI (jscript4.js bCmds:
+        1 Luci, 2 Cancello, 3 Riscaldamento, 4 Condizionatore, 5 Irrigatore,
+        6 Tapparella, 7 Serranda, 8/11 Termostato, 9 Porta, 10 Chime); it does
+        not change how the command works. Returned as "icon_type".
 
         Args:
             xml_content: XML content from command labels request
             command_ids: List of command IDs (in order)
 
         Returns:
-            List of dict: [{"command_id": 1, "command_name": "Luci Sala", "command_type": "button"}, ...]
+            List of dict: [{"command_id": 1, "command_name": "Luci Sala", "command_type": "switch", "icon_type": 1}, ...]
         """
         try:
             root = ET.fromstring(xml_content)
@@ -1001,7 +1004,8 @@ class CombivoxXMLParser:
                     commands.append({
                         "command_id": command_id,
                         "command_name": name,
-                        "command_type": command_type
+                        "command_type": command_type,
+                        "icon_type": int(type_str) if type_str.strip().isdigit() else None,
                     })
 
                     _LOGGER.debug("Parsed command %d: %s (type: %s)", command_id, name, command_type)
