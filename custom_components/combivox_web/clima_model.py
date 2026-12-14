@@ -51,3 +51,43 @@ def decode_state(flags: Optional[int]) -> Dict[str, Any]:
         "summer": bool(flags & STATE_SUMMER),
         "raw": flags,
     }
+
+
+def climate_view(entry: Optional[Dict[str, int]], detail: Optional[Dict[str, int]]) -> Dict[str, Any]:
+    """
+    Home Assistant view of one ambient.
+
+    entry: reqClima list item {"temp", "flags"} (polled every cycle)
+    detail: reqClima detail {"temp", "setpoint", "flags", "thermostat"} (polled less often)
+
+    The thermostat cannot be switched off from the web interface, so the only
+    controllable mode is the season one: "heat" in winter, "cool" in summer.
+    "off" appears only if the panel reports the thermostat off (read-only).
+    """
+    flags = entry.get("flags") if entry else (detail.get("flags") if detail else None)
+    state = decode_state(flags)
+    if not state["on"]:
+        hvac_mode, hvac_action = "off", "off"
+    elif state["summer"]:
+        hvac_mode = "cool"
+        hvac_action = "cooling" if state["active"] else "idle"
+    else:
+        hvac_mode = "heat"
+        hvac_action = "heating" if state["active"] else "idle"
+
+    current = None
+    if entry:
+        current = decode_temp(entry.get("temp"))
+    if current is None and detail:
+        current = decode_temp(detail.get("temp"))
+
+    return {
+        "hvac_mode": hvac_mode,
+        "hvac_action": hvac_action,
+        "current_temperature": current,
+        "target_temperature": decode_temp(detail.get("setpoint")) if detail else None,
+        "program": state["program"],
+        "season": "summer" if state["summer"] else "winter",
+        "thermostat": detail.get("thermostat") if detail else None,
+        "state_code": state["raw"],
+    }

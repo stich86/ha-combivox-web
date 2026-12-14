@@ -83,6 +83,7 @@ PLATFORMS = [
     Platform.ALARM_CONTROL_PANEL,
     Platform.BUTTON,
     Platform.SWITCH,
+    Platform.CLIMATE,
 ]
 
 

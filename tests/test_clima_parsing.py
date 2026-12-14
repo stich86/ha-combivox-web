@@ -93,5 +93,26 @@ class ClimaModelTests(unittest.TestCase):
         self.assertTrue(model.decode_state(129)["summer"])
 
 
+class ClimateViewTests(unittest.TestCase):
+    def test_manual_winter_idle(self):
+        view = model.climate_view({"temp": 41, "flags": 1}, {"temp": 41, "setpoint": 31, "flags": 1, "thermostat": 4})
+        self.assertEqual((view["hvac_mode"], view["hvac_action"]), ("heat", "idle"))
+        self.assertEqual((view["current_temperature"], view["target_temperature"]), (20.5, 15.5))
+        self.assertEqual((view["program"], view["season"], view["thermostat"]), ("manual", "winter", 4))
+
+    def test_heating_request(self):
+        self.assertEqual(model.climate_view({"temp": 43, "flags": 65}, None)["hvac_action"], "heating")
+
+    def test_summer(self):
+        view = model.climate_view({"temp": 50, "flags": 128 + 64 + 2}, None)
+        self.assertEqual((view["hvac_mode"], view["hvac_action"], view["program"]), ("cool", "cooling", "auto"))
+
+    def test_off_and_missing_detail(self):
+        view = model.climate_view({"temp": 40, "flags": 0}, None)
+        self.assertEqual((view["hvac_mode"], view["hvac_action"]), ("off", "off"))
+        self.assertIsNone(view["target_temperature"])
+        self.assertIsNone(view["thermostat"])
+
+
 if __name__ == '__main__':
     unittest.main()

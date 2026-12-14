@@ -1,0 +1,233 @@
+"""Thermostats (Combivox "clima") as climate entities.
+
+Read: reqClima.cgi?id=43&req=255 every CLIMA_SCAN_INTERVAL seconds (all
+ambients in one request) plus one reqClima.cgi?id=45&req=N per cycle in
+rotation for the setpoint (all of them on the first cycle).
+Write: execClima.xml with the new setpoint. The web interface cannot switch a
+thermostat off or change manual/automatic or summer/winter: those are shown
+as attributes only.
+"""
+
+import asyncio
+import logging
+import time
+from datetime import timedelta
+from typing import Any, Dict, List, Optional
+
+from homeassistant.components.climate import (
+    ClimateEntity,
+    ClimateEntityFeature,
+    HVACAction,
+    HVACMode,
+)
+from homeassistant.config_entries import ConfigEntry
+from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
+from homeassistant.core import HomeAssistant
+from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.helpers.update_coordinator import (
+    CoordinatorEntity,
+    DataUpdateCoordinator,
+    UpdateFailed,
+)
+
+from .base import CombivoxWebClient
+from .clima_model import climate_view, encode_setpoint
+from .const import (
+    DOMAIN,
+    DATA_CONFIG,
+    AMBIENT_TYPE_CLIMA,
+    CLIMA_SCAN_INTERVAL,
+    CLIMA_MIN_TEMP,
+    CLIMA_MAX_TEMP,
+    CLIMA_TEMP_STEP,
+)
+
+_LOGGER = logging.getLogger(__name__)
+
+# After a setpoint change: read the ambient back after this delay, and keep
+# showing the requested setpoint until the panel reports it (or the timeout)
+CLIMA_READBACK_DELAY = 8
+CLIMA_PENDING_TIMEOUT = 60
+
+
+async def async_setup_entry(
+    hass: HomeAssistant,
+    entry: ConfigEntry,
+    async_add_entities: AddEntitiesCallback,
+):
+    """Set up thermostat entities from a config entry."""
+    client: CombivoxWebClient = hass.data[DOMAIN][entry.entry_id][DATA_CONFIG]
+    ambients = [a for a in client.get_ambients_config()
+                if a.get("ambient_type", 0) & AMBIENT_TYPE_CLIMA]
+    if not ambients:
+        _LOGGER.info("No thermostat ambients on this panel")
+        return
+
+    coordinator = CombivoxClimaCoordinator(hass, client, [a["ambient_id"] for a in ambients])
+    # Not async_config_entry_first_refresh: a busy panel must not fail the
+    # platform; entities stay unavailable until the first successful poll
+    await coordinator.async_refresh()
+
+    device_info = client.get_device_info_for_ha()
+    async_add_entities(
+        CombivoxClimate(coordinator, client, device_info, a["ambient_id"], a["ambient_name"])
+        for a in ambients
+    )
+    _LOGGER.info("Adding %d thermostats", len(ambients))
+
+
+class CombivoxClimaCoordinator(DataUpdateCoordinator):
+    """Polls the thermostats, separately from the 5-second alarm status."""
+
+    def __init__(self, hass: HomeAssistant, client: CombivoxWebClient, ambient_ids: List[int]):
+        super().__init__(
+            hass,
+            _LOGGER,
+            name="Combivox Clima",
+            update_interval=timedelta(seconds=CLIMA_SCAN_INTERVAL),
+        )
+        self.client = client
+        self._ambient_ids = ambient_ids
+        self._next = 0
+        self.details: Dict[int, Dict[str, int]] = {}
+
+    async def _async_update_data(self) -> Dict[str, Any]:
+        clima_list = await self.client.get_clima_list()
+        if clima_list is None:
+            raise UpdateFailed("No thermostat data from panel (reqClima)")
+
+        # Setpoints: every missing one (first cycle), then one ambient per cycle
+        missing = [a for a in self._ambient_ids if a not in self.details]
+        if missing:
+            targets = missing
+        else:
+            targets = [self._ambient_ids[self._next % len(self._ambient_ids)]]
+            self._next += 1
+        for ambient_id in targets:
+            detail = await self.client.get_clima_detail(ambient_id)
+            if detail:
+                self.details[ambient_id] = detail
+
+        return {"list": clima_list, "details": dict(self.details)}
+
+    async def async_refresh_ambient(self, ambient_id: int) -> None:
+        """Read one ambient now (after a command) and notify the entities."""
+        detail = await self.client.get_clima_detail(ambient_id)
+        if detail and self.data is not None:
+            self.details[ambient_id] = detail
+            # Keep the list temperature/flags in step with the fresh detail
+            clima_list = dict(self.data.get("list") or {})
+            clima_list[ambient_id] = {"temp": detail["temp"], "flags": detail["flags"]}
+            self.async_set_updated_data({"list": clima_list, "details": dict(self.details)})
+
+
+class CombivoxClimate(CoordinatorEntity, ClimateEntity):
+    """One Combivox thermostat ambient."""
+
+    _attr_has_entity_name = True
+    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_min_temp = CLIMA_MIN_TEMP
+    _attr_max_temp = CLIMA_MAX_TEMP
+    _attr_target_temperature_step = CLIMA_TEMP_STEP
+    _attr_supported_features = ClimateEntityFeature.TARGET_TEMPERATURE
+
+    def __init__(
+        self,
+        coordinator: CombivoxClimaCoordinator,
+        client: CombivoxWebClient,
+        device_info: Dict[str, Any],
+        ambient_id: int,
+        ambient_name: str,
+    ):
+        super().__init__(coordinator)
+        self.client = client
+        self.ambient_id = ambient_id
+        self._attr_unique_id = f"combivox_climate_{ambient_id}"
+        self._attr_name = ambient_name
+        self._attr_device_info = device_info
+        self._pending_target: Optional[float] = None
+        self._pending_until = 0.0
+
+    def _view(self) -> Dict[str, Any]:
+        data = self.coordinator.data or {}
+        return climate_view(
+            (data.get("list") or {}).get(self.ambient_id),
+            (data.get("details") or {}).get(self.ambient_id),
+        )
+
+    @property
+    def available(self) -> bool:
+        data = self.coordinator.data or {}
+        return super().available and self.ambient_id in (data.get("list") or {})
+
+    @property
+    def hvac_mode(self) -> HVACMode:
+        return HVACMode(self._view()["hvac_mode"])
+
+    @property
+    def hvac_modes(self) -> List[HVACMode]:
+        # Only the current (season) mode: it cannot be changed from the web interface
+        return [self.hvac_mode]
+
+    @property
+    def hvac_action(self) -> HVACAction:
+        return HVACAction(self._view()["hvac_action"])
+
+    @property
+    def current_temperature(self) -> Optional[float]:
+        return self._view()["current_temperature"]
+
+    @property
+    def target_temperature(self) -> Optional[float]:
+        reported = self._view()["target_temperature"]
+        if self._pending_target is not None:
+            if reported == self._pending_target or time.monotonic() > self._pending_until:
+                self._pending_target = None
+            else:
+                return self._pending_target
+        return reported
+
+    @property
+    def extra_state_attributes(self) -> Dict[str, Any]:
+        view = self._view()
+        return {
+            "program": view["program"],          # manual / auto / off
+            "season": view["season"],            # winter / summer
+            "thermostat": view["thermostat"],    # nCmd for execClima.xml
+            "ambient_id": self.ambient_id,
+            "state_code": view["state_code"],
+        }
+
+    async def async_set_temperature(self, **kwargs: Any) -> None:
+        temperature = kwargs.get(ATTR_TEMPERATURE)
+        if temperature is None:
+            return
+        thermostat = self._view()["thermostat"]
+        if thermostat is None:
+            await self.coordinator.async_refresh_ambient(self.ambient_id)
+            thermostat = self._view()["thermostat"]
+        if thermostat is None:
+            raise HomeAssistantError(f"Thermostat {self.name} not available on the panel")
+
+        value = encode_setpoint(temperature)
+        if not await self.client.set_clima_setpoint(thermostat, value):
+            raise HomeAssistantError(f"Panel rejected the setpoint for {self.name}")
+
+        self._pending_target = value / 2
+        self._pending_until = time.monotonic() + CLIMA_PENDING_TIMEOUT
+        self.async_write_ha_state()
+
+        async def _read_back() -> None:
+            await asyncio.sleep(CLIMA_READBACK_DELAY)
+            await self.coordinator.async_refresh_ambient(self.ambient_id)
+
+        self.hass.async_create_task(_read_back())
+
+    async def async_set_hvac_mode(self, hvac_mode: HVACMode) -> None:
+        if hvac_mode == self.hvac_mode:
+            return
+        raise HomeAssistantError(
+            "The Combivox web interface cannot change the thermostat mode "
+            "(off, summer/winter); set it on the thermostat or the panel"
+        )
