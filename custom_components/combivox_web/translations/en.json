@@ -141,6 +141,9 @@
     "button": {
       "clear_alarm_memory": {
         "name": "Clear Alarm Memory"
+      },
+      "reload_configuration": {
+        "name": "Reload configuration"
       }
     },
     "alarm_control_panel": {

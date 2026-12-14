@@ -141,6 +141,9 @@
     "button": {
       "clear_alarm_memory": {
         "name": "Cancella Memoria Allarmi"
+      },
+      "reload_configuration": {
+        "name": "Ricarica configurazione"
       }
     },
     "alarm_control_panel": {
