@@ -874,7 +874,8 @@ class CombivoxXMLParser:
 
                 try:
                     # Decode hex to string
-                    name = bytes.fromhex(hex_name).decode('utf-8')
+                    # errors="replace": a single non-UTF-8 byte must not drop the label
+                    name = bytes.fromhex(hex_name).decode('utf-8', errors='replace').strip()
 
                     # All commands are switches (the type after tilde is only for web UI display)
                     command_type = "switch"
