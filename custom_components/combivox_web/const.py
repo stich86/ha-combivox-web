@@ -96,6 +96,10 @@ LABELMEM_URL = "/labelMem.xml"
 NUMCOMANDIPROG_URL = "/numComandiProg.xml"
 LABELCOMANDI_URL = "/labelComandi.xml"
 
+# execCmd.xml response: <bs>05</bs> = command accepted (any other value makes
+# the panel web UI show "COMANDO NON ESEGUITO!")
+EXECCMD_SUCCESS_BS = "05"
+
 # Trouble ID to description mapping (from labelTrouble.xml t0-t15)
 TROUBLE_ID_TO_DESCRIPTION = {
     0: {"en": "Panel tamper", "it": "Tamper centrale"},

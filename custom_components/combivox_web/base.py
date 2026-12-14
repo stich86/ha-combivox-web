@@ -25,6 +25,7 @@ from .const import (
     LABELMEM_URL,
     NUMCOMANDIPROG_URL,
     LABELCOMANDI_URL,
+    EXECCMD_SUCCESS_BS,
     CONF_IP_ADDRESS,
     CONF_PORT,
     CONF_CODE,
@@ -1413,8 +1414,17 @@ class CombivoxWebClient:
                              response.status, response_text[:200] if response_text else "None")
 
                 if response.status == 200:
-                    # TODO: Parse response to verify success (currently no response format known)
-                    _LOGGER.debug("Command %d (%s) executed successfully", command_id, action)
+                    # Panel web UI (jscript4.js readCmdState): <bs>05</bs> = accepted,
+                    # any other value = "COMANDO NON ESEGUITO!". Responses without
+                    # <bs> are treated as success, as before.
+                    import re
+                    bs_match = re.search(r"<bs>\s*([0-9A-Fa-f]+)\s*</bs>", response_text or "")
+                    if bs_match and bs_match.group(1).upper() != EXECCMD_SUCCESS_BS:
+                        _LOGGER.error("Command %d (%s) rejected by panel: bs=%s",
+                                      command_id, action, bs_match.group(1))
+                        return False
+                    _LOGGER.debug("Command %d (%s) executed successfully (bs=%s)", command_id, action,
+                                  bs_match.group(1) if bs_match else "n/a")
                     return True
                 else:
                     _LOGGER.error("Command failed: HTTP %d, response=%s, payload=%s",
