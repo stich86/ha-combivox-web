@@ -29,6 +29,12 @@ from .const import (
     JSCRIPT4_URL,
     EXECCMD_SUCCESS_BS,
     COMMAND_LABELS_CHUNK,
+    NUMAMBPROG_URL,
+    LABELAMBIENTI_URL,
+    REQCLIMA_URL,
+    EXECCLIMA_URL,
+    EXECCLIMA_SUCCESS_BS,
+    AMBIENT_LABELS_CHUNK,
     CONF_IP_ADDRESS,
     CONF_PORT,
     CONF_CODE,
@@ -84,6 +90,7 @@ class CombivoxWebClient:
         self._macros_config: List[Dict[str, Any]] = []
         self._commands_config: List[Dict[str, Any]] = []
         self._command_layout: Optional[Dict[str, int]] = None  # s17/s18/outN/outRfN from panel JS
+        self._ambients_config: List[Dict[str, Any]] = []  # thermostat ambients (id, type, name)
         self._zone_ids: List[int] = []  # Active zone IDs from numZoneProg.xml
         self._device_info: Optional[Dict[str, Any]] = None
 
@@ -151,6 +158,7 @@ class CombivoxWebClient:
         prev_zone_ids = set(self._zone_ids) if self._zone_ids else set()
         prev_macro_ids = set(m.get("macro_id") for m in self._macros_config) if self._macros_config else set()
         prev_command_ids = set(c.get("command_id") for c in self._commands_config) if self._commands_config else set()
+        prev_ambient_ids = set(a.get("ambient_id") for a in self._ambients_config) if self._ambients_config else set()
 
         # Re-download configuration using existing session (don't reauthenticate)
         try:
@@ -186,6 +194,10 @@ class CombivoxWebClient:
             if command_layout:
                 self._command_layout = command_layout
 
+            ambients_config = await self._download_ambients_config()
+            if ambients_config is not None:
+                self._ambients_config = ambients_config
+
             # Save to file
             if self._config_file_path:
                 await self._save_config_to_file()
@@ -197,6 +209,7 @@ class CombivoxWebClient:
             new_zone_ids = set(self._zone_ids) if self._zone_ids else set()
             new_macro_ids = set(m.get("macro_id") for m in self._macros_config) if self._macros_config else set()
             new_command_ids = set(c.get("command_id") for c in self._commands_config) if self._commands_config else set()
+            new_ambient_ids = set(a.get("ambient_id") for a in self._ambients_config) if self._ambients_config else set()
 
             # Check for changes
             zones_changed = (prev_zones_count != new_zones_count or
@@ -206,7 +219,9 @@ class CombivoxWebClient:
             commands_changed = (prev_commands_count != new_commands_count or
                                prev_command_ids != new_command_ids)
 
-            if zones_changed or macros_changed or commands_changed:
+            ambients_changed = prev_ambient_ids != new_ambient_ids
+
+            if zones_changed or macros_changed or commands_changed or ambients_changed:
                 _LOGGER.info("Configuration changed - zones: %d→%d, macros: %d→%d, commands: %d→%d",
                            prev_zones_count, new_zones_count,
                            prev_macros_count, new_macros_count,
@@ -277,8 +292,14 @@ class CombivoxWebClient:
         if command_layout:
             self._command_layout = command_layout
 
+        # Thermostat ambients (keeps cached ones on failure)
+        ambients_config = await self._download_ambients_config()
+        if ambients_config is not None:
+            self._ambients_config = ambients_config
+
         # Save to file if path provided
-        if self._config_file_path and (prog_state or macros_config or commands_config or command_layout):
+        if self._config_file_path and (prog_state or macros_config or commands_config or command_layout
+                                       or ambients_config):
             await self._save_config_to_file()
 
         return True
@@ -649,8 +670,10 @@ class CombivoxWebClient:
         return [known.get(c_id) or {"command_id": c_id, "command_name": f"Command {c_id}", "command_type": "button"}
                 for c_id in command_ids]
 
-    async def _fetch_text(self, path: str, attempts: int = 3) -> Optional[str]:
-        """GET a panel file with the session cookie, retrying on HTTP/transport errors."""
+    async def _fetch_text(self, path: str, attempts: int = 3, referer: Optional[str] = None,
+                          payload: Optional[str] = None) -> Optional[str]:
+        """GET (or POST when payload is given) a panel file with the session cookie,
+        retrying on HTTP/transport errors."""
         session = self._auth.get_session()
         if not session:
             return None
@@ -658,11 +681,16 @@ class CombivoxWebClient:
         cookie = self._auth.get_cookie()
         if cookie:
             headers["Cookie"] = cookie
+        if referer:
+            headers["Referer"] = f"{self.base_url}{referer}"
         url = f"{self.base_url}{path}"
 
         for attempt in range(1, attempts + 1):
             try:
-                async with session.get(url, headers=headers, timeout=self.timeout) as response:
+                request = (session.post(url, headers=headers, data=payload, timeout=self.timeout)
+                           if payload is not None else
+                           session.get(url, headers=headers, timeout=self.timeout))
+                async with request as response:
                     if response.status == 200:
                         return await response.text()
                     _LOGGER.debug("GET %s attempt %d: status %d", path, attempt, response.status)
@@ -671,6 +699,100 @@ class CombivoxWebClient:
             if attempt < attempts:
                 await asyncio.sleep(1)
         return None
+
+    async def _download_ambients_config(self) -> Optional[List[Dict[str, Any]]]:
+        """
+        Download the thermostat ambients, as the panel web UI page id=43 does:
+        reqProg.cgi?id=43 until ready, numAmbProg.xml (ids + type flags), then
+        labelAmbienti.xml AMBIENT_LABELS_CHUNK ids per request.
+
+        Returns:
+            [{"ambient_id", "ambient_type", "ambient_name"}, ...], [] if the panel
+            has none, None on failure (cached config is kept).
+        """
+        try:
+            if not self._auth.is_authenticated():
+                return None
+
+            # Prepare data: the web UI repeats reqProg while it answers WAIT/RESEND
+            for _ in range(10):
+                ro = await self._fetch_text(f"{REQPROG_URL}?id=43", attempts=1, referer="/index.htm?id=43")
+                if ro is not None and ro.strip() not in ("WAIT", "RESEND"):
+                    break
+                await asyncio.sleep(0.5)
+
+            text = await self._fetch_text(NUMAMBPROG_URL, referer="/index.htm?id=43")
+            if text is None:
+                _LOGGER.warning("Failed to download numAmbProg.xml")
+                return None
+            ambients = self._parser.parse_ambient_ids(text)
+            if not ambients:
+                _LOGGER.info("No thermostat ambients found")
+                return []
+
+            known = {a.get("ambient_id"): a.get("ambient_name") for a in (self._ambients_config or [])}
+            ids = [a["ambient_id"] for a in ambients]
+            names: Dict[int, Optional[str]] = {}
+            for start in range(0, len(ids), AMBIENT_LABELS_CHUNK):
+                chunk = ids[start:start + AMBIENT_LABELS_CHUNK]
+                payload = "comandi=" + ";".join(str(i) for i in chunk) + ";"
+                labels_xml = await self._fetch_text(LABELAMBIENTI_URL, attempts=5,
+                                                    referer="/index.htm?id=43", payload=payload)
+                labels = self._parser.parse_ambient_labels(labels_xml) if labels_xml else []
+                if not labels:
+                    _LOGGER.warning("Failed to get ambient labels %s (keeping cached names)", chunk)
+                for idx, amb_id in enumerate(chunk):
+                    names[amb_id] = labels[idx] if idx < len(labels) else None
+
+            for a in ambients:
+                amb_id = a["ambient_id"]
+                # Same default as the web UI: "Ambiente <id+1>"
+                a["ambient_name"] = names.get(amb_id) or known.get(amb_id) or f"Ambiente {amb_id + 1}"
+
+            _LOGGER.info("Loaded %d thermostat ambients", len(ambients))
+            return ambients
+
+        except Exception as e:
+            _LOGGER.warning("Error downloading ambients configuration: %s", e)
+            return None
+
+    def get_ambients_config(self) -> List[Dict[str, Any]]:
+        """Return the thermostat ambients configuration."""
+        return self._ambients_config
+
+    async def get_clima_list(self) -> Optional[Dict[int, Dict[str, int]]]:
+        """Temperature and state flags of every ambient (reqClima.cgi?id=43&req=255)."""
+        text = await self._fetch_text(f"{REQCLIMA_URL}?id=43&req=255", attempts=2)
+        return self._parser.parse_clima_list(text)
+
+    async def get_clima_detail(self, ambient_id: int) -> Optional[Dict[str, int]]:
+        """Temperature, setpoint, state and thermostat number of one ambient (reqClima.cgi?id=45&req=N)."""
+        text = await self._fetch_text(f"{REQCLIMA_URL}?id=45&req={ambient_id}", attempts=2)
+        return self._parser.parse_clima_detail(text)
+
+    async def set_clima_setpoint(self, thermostat: int, value: int) -> bool:
+        """
+        Set a thermostat setpoint: POST execClima.xml nCmd=<thermostat>&idc=49&val=<half degrees>.
+
+        The panel web UI (jscript45.js) treats <bs>0D</bs> as accepted and
+        anything else as "COMANDO NON ESEGUITO!".
+        """
+        import re
+
+        if not self._auth.is_authenticated():
+            if not await self._auth.authenticate():
+                _LOGGER.error("Reauthentication failed, cannot set thermostat %d", thermostat)
+                return False
+
+        payload = f"nCmd={thermostat}&idc=49&val={value}"
+        text = await self._fetch_text(EXECCLIMA_URL, attempts=1, referer="/index.htm?id=45", payload=payload)
+        bs_match = re.search(r"<bs>\s*([0-9A-Fa-f]+)\s*</bs>", text or "")
+        if bs_match and bs_match.group(1).upper() == EXECCLIMA_SUCCESS_BS:
+            _LOGGER.debug("Thermostat %d setpoint %d accepted", thermostat, value)
+            return True
+        _LOGGER.error("Thermostat %d setpoint %d rejected by panel: %s", thermostat, value,
+                      bs_match.group(1) if bs_match else (text or "no response")[:100])
+        return False
 
     async def _download_command_layout(self) -> Optional[Dict[str, int]]:
         """
@@ -727,6 +849,10 @@ class CombivoxWebClient:
                 self._commands_config = config['commands']
                 _LOGGER.info("Loaded %d commands from cache file", len(self._commands_config))
 
+            if config.get('ambients'):
+                self._ambients_config = config['ambients']
+                _LOGGER.info("Loaded %d ambients from cache file", len(self._ambients_config))
+
             if config.get('command_layout'):
                 self._command_layout = config['command_layout']
                 _LOGGER.info("Loaded command layout from cache file: %s", self._command_layout)
@@ -752,6 +878,7 @@ class CombivoxWebClient:
                 "macros": self._macros_config,
                 "commands": self._commands_config,
                 "command_layout": self._command_layout,
+                "ambients": self._ambients_config,
             }
 
             import asyncio
