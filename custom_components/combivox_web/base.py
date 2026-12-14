@@ -480,9 +480,8 @@ class CombivoxWebClient:
                     await asyncio.sleep(1)  # Wait 1 second between retries
 
             if text is None:
-                _LOGGER.warning("Failed to download macro labels after %d attempts (using IDs only)", max_retries)
-                # Return macros without names
-                return [{"macro_id": m_id, "macro_name": f"Macro {m_id}"} for m_id in macro_ids]
+                _LOGGER.warning("Failed to download macro labels after %d attempts (keeping cached names)", max_retries)
+                return self._fallback_macros(macro_ids)
 
             _LOGGER.debug("Macro labels downloaded successfully (%d bytes)", len(text))
 
@@ -493,8 +492,8 @@ class CombivoxWebClient:
                 _LOGGER.debug("Parsed %d macro labels", len(macros))
                 return macros
             else:
-                _LOGGER.warning("Failed to parse macro labels, using IDs only")
-                return [{"macro_id": m_id, "macro_name": f"Macro {m_id}"} for m_id in macro_ids]
+                _LOGGER.warning("Failed to parse macro labels (keeping cached names)")
+                return self._fallback_macros(macro_ids)
 
         except Exception as e:
             _LOGGER.error("Error downloading macros configuration: %s", e)
@@ -615,9 +614,8 @@ class CombivoxWebClient:
                     await asyncio.sleep(1)  # Wait 1 second between retries
 
             if text is None:
-                _LOGGER.warning("Failed to download command labels after %d attempts (using IDs only)", max_retries)
-                # Return commands without names
-                return [{"command_id": c_id, "command_name": f"Command {c_id}", "command_type": "button"} for c_id in command_ids]
+                _LOGGER.warning("Failed to download command labels after %d attempts (keeping cached names)", max_retries)
+                return self._fallback_commands(command_ids)
 
             _LOGGER.debug("Command labels downloaded successfully (%d bytes)", len(text))
 
@@ -628,12 +626,30 @@ class CombivoxWebClient:
                 _LOGGER.debug("Parsed %d command labels", len(commands))
                 return commands
             else:
-                _LOGGER.warning("Failed to parse command labels, using IDs only")
-                return [{"command_id": c_id, "command_name": f"Command {c_id}", "command_type": "button"} for c_id in command_ids]
+                _LOGGER.warning("Failed to parse command labels (keeping cached names)")
+                return self._fallback_commands(command_ids)
 
         except Exception as e:
             _LOGGER.error("Error downloading commands configuration: %s", e)
             return None
+
+    def _fallback_macros(self, macro_ids: List[int]) -> List[Dict[str, Any]]:
+        """
+        Macros for the given ids when labels could not be downloaded.
+
+        Reuse the names already known (cache file / previous download) so a
+        failed download does not overwrite good names with "Macro N" in the
+        cache and in the entities; unknown ids get the generic name.
+        """
+        known = {m.get("macro_id"): m for m in (self._macros_config or [])}
+        return [known.get(m_id) or {"macro_id": m_id, "macro_name": f"Macro {m_id}"}
+                for m_id in macro_ids]
+
+    def _fallback_commands(self, command_ids: List[int]) -> List[Dict[str, Any]]:
+        """Commands for the given ids when labels could not be downloaded (see _fallback_macros)."""
+        known = {c.get("command_id"): c for c in (self._commands_config or [])}
+        return [known.get(c_id) or {"command_id": c_id, "command_name": f"Command {c_id}", "command_type": "button"}
+                for c_id in command_ids]
 
     async def _fetch_text(self, path: str, attempts: int = 3) -> Optional[str]:
         """GET a panel file with the session cookie, retrying on HTTP/transport errors."""
