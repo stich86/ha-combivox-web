@@ -473,8 +473,12 @@ class CombivoxXMLParser:
             # Structure: 520 chars (260 bytes) from end, then 10 bytes (20 hex chars) of command states
             # Each byte represents 8 commands (1 bit per command), max 80 commands with 10 bytes
             command_states = {}
+            command_busy = False
             if command_layout:
                 command_states = CombivoxXMLParser.parse_command_states(si, command_layout)
+                s3 = command_layout.get("s3")
+                if s3 is not None and len(si) >= s3 + 2:
+                    command_busy = si[s3:s3 + 2] == "05"
             elif len(si) >= 520:  # Need at least 520 characters
                 try:
                     # Get the 10 bytes of command states (20 hex characters)
@@ -598,7 +602,8 @@ class CombivoxXMLParser:
                 "zones": zones,
                 "alarm_state": alarm_state,
                 "alarm_hex": alarm_hex,
-                "command_states": command_states
+                "command_states": command_states,
+                "command_busy": command_busy,
             }
 
         except Exception as e:
@@ -621,7 +626,7 @@ class CombivoxXMLParser:
         s17=826, s18=862, outN=144, outRfN=64.
 
         Returns:
-            {"s17", "s18", "out_n", "out_rf_n"} or None if not found/invalid.
+            {"s17", "s18", "out_n", "out_rf_n"[, "s3"]} or None if not found/invalid.
         """
         import re
 
@@ -646,6 +651,10 @@ class CombivoxXMLParser:
                 "out_n": int(out_n_match.group(1)),
                 "out_rf_n": int(out_rf_match.group(1)),
             }
+            # s3 = "command in progress" byte (the web UI writes 05 there
+            # after execCmd and waits until the panel clears it)
+            if 3 in s_vars:
+                layout["s3"] = s_vars[3]
 
             # Sanity check: the bitmap must hold outN bits between s17 and s18
             bitmap_bytes = (s18 - s17) // 2

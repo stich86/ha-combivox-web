@@ -100,6 +100,11 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
         """Handle updated data from the coordinator."""
         # Update switch state from coordinator data
         if self.coordinator.data:
+            # While the panel is still executing a command (byte s3 = 05) the
+            # state table is not updated yet: keep the current (optimistic)
+            # state, as the panel web UI does, to avoid ON -> OFF -> ON flicker.
+            if self.coordinator.data.get("command_busy"):
+                return
             command_states = self.coordinator.data.get("command_states", {})
             # Get state for this command (False if not in dict = command is off)
             self._attr_is_on = command_states.get(self.command_id, False)
