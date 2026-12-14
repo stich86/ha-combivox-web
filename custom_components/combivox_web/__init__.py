@@ -71,6 +71,8 @@ from .const import (
     CONF_MACRO_DISARM,
     CONF_SCAN_INTERVAL,
     DEFAULT_SCAN_INTERVAL,
+    CONF_COMMAND_TYPES_AS_CONTROLS,
+    DATA_COMMAND_TYPES_AS_CONTROLS,
 )
 
 CONFIG_SCHEMA = vol.Schema({DOMAIN: vol.Schema({})}, extra=vol.ALLOW_EXTRA)
@@ -533,6 +535,16 @@ async def options_update_listener(hass: HomeAssistant, config_entry: ConfigEntry
     # option changes: the reload will rebuild coordinator and entities.
     if await _handle_pin_change(hass, config_entry):
         return
+
+    # Entity category of command switches is set at creation: reload the entry
+    # when the command types shown as primary controls change.
+    entry_data = hass.data.get(DOMAIN, {}).get(config_entry.entry_id, {})
+    if DATA_COMMAND_TYPES_AS_CONTROLS in entry_data:
+        new_types = set(config_entry.options.get(CONF_COMMAND_TYPES_AS_CONTROLS, []) or [])
+        if new_types != entry_data[DATA_COMMAND_TYPES_AS_CONTROLS]:
+            _LOGGER.info("Command types shown as controls changed - reloading config entry")
+            hass.config_entries.async_schedule_reload(config_entry.entry_id)
+            return
 
     # Get coordinator (required for scan interval updates)
     coordinator = hass.data.get(DOMAIN, {}).get(config_entry.entry_id, {}).get(DATA_COORDINATOR)

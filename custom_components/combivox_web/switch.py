@@ -11,7 +11,15 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .base import CombivoxWebClient
-from .const import DOMAIN, DATA_COORDINATOR, DATA_CONFIG, COMMAND_TYPE_TO_ICON, COMMAND_DEFAULT_ICON
+from .const import (
+    DOMAIN,
+    DATA_COORDINATOR,
+    DATA_CONFIG,
+    COMMAND_TYPE_TO_ICON,
+    COMMAND_DEFAULT_ICON,
+    CONF_COMMAND_TYPES_AS_CONTROLS,
+    DATA_COMMAND_TYPES_AS_CONTROLS,
+)
 from .coordinator import CombivoxDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -35,6 +43,10 @@ async def async_setup_entry(
     # Get commands configuration
     commands_config = client.get_commands_config()
 
+    # Command types shown as primary controls (option); others stay "config"
+    types_as_controls = set(entry.options.get(CONF_COMMAND_TYPES_AS_CONTROLS, []) or [])
+    hass.data[DOMAIN][entry.entry_id][DATA_COMMAND_TYPES_AS_CONTROLS] = types_as_controls
+
     entities = []
 
     # Create a switch for each command (all commands are switches)
@@ -51,7 +63,8 @@ async def async_setup_entry(
                     device_info,
                     command_id,
                     command_name,
-                    command.get("icon_type")
+                    command.get("icon_type"),
+                    command.get("icon_type") in types_as_controls
                 ))
 
     _LOGGER.info("Adding %d command switches", len(entities))
@@ -68,7 +81,8 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
         device_info: Dict[str, Any],
         command_id: int,
         command_name: str,
-        icon_type: Optional[int] = None
+        icon_type: Optional[int] = None,
+        as_control: bool = False
     ):
         """Initialize the command switch."""
         super().__init__(coordinator)
@@ -86,7 +100,9 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
         self._attr_name = command_name
         self._attr_has_entity_name = True
         self._attr_device_info = device_info
-        self._attr_entity_category = EntityCategory.CONFIG
+        # Primary control (no category) only for the command types chosen in
+        # the options; default: configuration entity, as before
+        self._attr_entity_category = None if as_control else EntityCategory.CONFIG
 
         # Icon from the command type configured on the panel (same as web UI)
         self._attr_icon = COMMAND_TYPE_TO_ICON.get(icon_type, COMMAND_DEFAULT_ICON)

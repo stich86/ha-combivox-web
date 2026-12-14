@@ -17,6 +17,9 @@ CONF_ARM_MODE_NIGHT = "arm_mode_night"
 CONF_ARM_MODE_CUSTOM_BYPASS = "arm_mode_custom_bypass"
 CONF_SCAN_INTERVAL = "scan_interval"
 CONF_ENABLE_CUSTOM_BYPASS = "enable_custom_bypass"
+# Command types (icon_type from labelComandi.xml) whose switches are shown as
+# primary controls (no entity category). Empty = all commands stay "config".
+CONF_COMMAND_TYPES_AS_CONTROLS = "command_types_as_controls"
 
 # Macro mapping configuration
 CONF_MACRO_AWAY = "macro_away"
@@ -122,6 +125,8 @@ COMMAND_TYPE_TO_ICON = {
     11: "mdi:thermostat",        # Termostato
 }
 COMMAND_DEFAULT_ICON = "mdi:toggle-switch"
+# hass.data key: command types the switches were created with (reload on change)
+DATA_COMMAND_TYPES_AS_CONTROLS = "command_types_as_controls"
 
 # Trouble ID to description mapping (from labelTrouble.xml t0-t15)
 TROUBLE_ID_TO_DESCRIPTION = {
