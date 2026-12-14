@@ -95,6 +95,9 @@ NUMMEMPROG_URL = "/numMemProg.xml"
 LABELMEM_URL = "/labelMem.xml"
 NUMCOMANDIPROG_URL = "/numComandiProg.xml"
 LABELCOMANDI_URL = "/labelComandi.xml"
+# Panel JS files that publish the <si> layout used by the web UI
+JSCRIPT_URL = "/jscript.js"      # sN offsets (s17/s18 = command states)
+JSCRIPT4_URL = "/jscript4.js"    # outN / outRfN (command counts)
 
 # execCmd.xml response: <bs>05</bs> = command accepted (any other value makes
 # the panel web UI show "COMANDO NON ESEGUITO!")

@@ -25,6 +25,8 @@ from .const import (
     LABELMEM_URL,
     NUMCOMANDIPROG_URL,
     LABELCOMANDI_URL,
+    JSCRIPT_URL,
+    JSCRIPT4_URL,
     EXECCMD_SUCCESS_BS,
     CONF_IP_ADDRESS,
     CONF_PORT,
@@ -80,6 +82,7 @@ class CombivoxWebClient:
         self._area_name_map: Dict[int, str] = {}  # Cache for area_id -> area_name lookup
         self._macros_config: List[Dict[str, Any]] = []
         self._commands_config: List[Dict[str, Any]] = []
+        self._command_layout: Optional[Dict[str, int]] = None  # s17/s18/outN/outRfN from panel JS
         self._zone_ids: List[int] = []  # Active zone IDs from numZoneProg.xml
         self._device_info: Optional[Dict[str, Any]] = None
 
@@ -177,6 +180,11 @@ class CombivoxWebClient:
             else:
                 _LOGGER.warning("Failed to download commands config during reload")
 
+            # Command state layout published by the panel (keeps cached one on failure)
+            command_layout = await self._download_command_layout()
+            if command_layout:
+                self._command_layout = command_layout
+
             # Save to file
             if self._config_file_path:
                 await self._save_config_to_file()
@@ -263,8 +271,13 @@ class CombivoxWebClient:
             self._commands_config = commands_config
             _LOGGER.info("Loaded %d commands", len(self._commands_config))
 
+        # Download command state layout (s17/s18/outN/outRfN) from the panel JS
+        command_layout = await self._download_command_layout()
+        if command_layout:
+            self._command_layout = command_layout
+
         # Save to file if path provided
-        if self._config_file_path and (prog_state or macros_config or commands_config):
+        if self._config_file_path and (prog_state or macros_config or commands_config or command_layout):
             await self._save_config_to_file()
 
         return True
@@ -622,6 +635,57 @@ class CombivoxWebClient:
             _LOGGER.error("Error downloading commands configuration: %s", e)
             return None
 
+    async def _fetch_text(self, path: str, attempts: int = 3) -> Optional[str]:
+        """GET a panel file with the session cookie, retrying on HTTP/transport errors."""
+        session = self._auth.get_session()
+        if not session:
+            return None
+        headers = {}
+        cookie = self._auth.get_cookie()
+        if cookie:
+            headers["Cookie"] = cookie
+        url = f"{self.base_url}{path}"
+
+        for attempt in range(1, attempts + 1):
+            try:
+                async with session.get(url, headers=headers, timeout=self.timeout) as response:
+                    if response.status == 200:
+                        return await response.text()
+                    _LOGGER.debug("GET %s attempt %d: status %d", path, attempt, response.status)
+            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                _LOGGER.debug("GET %s attempt %d failed: %s", path, attempt, e)
+            if attempt < attempts:
+                await asyncio.sleep(1)
+        return None
+
+    async def _download_command_layout(self) -> Optional[Dict[str, int]]:
+        """
+        Download the command state layout published by the panel web UI.
+
+        jscript.js holds the <si> offsets (s17 = bitmap of commands 1..outN,
+        s18 = one byte per command outN+1..outN+outRfN), jscript4.js holds
+        outN/outRfN. Using them avoids fixed offsets, which differ between
+        models (e.g. Amica 64 LTE: s17=826, s18=862, outN=144, outRfN=64).
+
+        Returns:
+            Layout dict, or None (legacy fixed offsets will be used).
+        """
+        try:
+            if not self._auth.is_authenticated():
+                return None
+            jscript = await self._fetch_text(JSCRIPT_URL)
+            jscript4 = await self._fetch_text(JSCRIPT4_URL)
+            if not jscript or not jscript4:
+                _LOGGER.info("Command layout JS not available, using legacy command offsets")
+                return None
+            layout = self._parser.parse_command_layout(jscript, jscript4)
+            if layout:
+                _LOGGER.info("Command state layout from panel: %s", layout)
+            return layout
+        except Exception as e:
+            _LOGGER.warning("Error downloading command layout: %s", e)
+            return None
+
     async def _load_config_from_file(self) -> bool:
         """Load zones, areas, macros and commands configuration from JSON file."""
         try:
@@ -649,6 +713,10 @@ class CombivoxWebClient:
                 self._commands_config = config['commands']
                 _LOGGER.info("Loaded %d commands from cache file", len(self._commands_config))
 
+            if config.get('command_layout'):
+                self._command_layout = config['command_layout']
+                _LOGGER.info("Loaded command layout from cache file: %s", self._command_layout)
+
             return True
 
         except Exception as e:
@@ -669,6 +737,7 @@ class CombivoxWebClient:
                 "areas": self._areas_config,
                 "macros": self._macros_config,
                 "commands": self._commands_config,
+                "command_layout": self._command_layout,
             }
 
             import asyncio
@@ -832,6 +901,7 @@ class CombivoxWebClient:
             max_aree=max_aree,
             zone_ids=self._zone_ids,  # Pass zone_ids from numZoneProg.xml
             device_variant=(self._device_info or {}).get("variant"),
+            command_layout=self._command_layout,
         )
 
     async def arm_areas(self, areas: List[int], mode: str = "away", arm_mode: str = "normal") -> bool:
