@@ -28,6 +28,7 @@ from .const import (
     JSCRIPT_URL,
     JSCRIPT4_URL,
     EXECCMD_SUCCESS_BS,
+    COMMAND_LABELS_CHUNK,
     CONF_IP_ADDRESS,
     CONF_PORT,
     CONF_CODE,
@@ -579,55 +580,52 @@ class CombivoxWebClient:
 
             _LOGGER.debug("Found %d command IDs: %s", len(command_ids), command_ids)
 
-            # Step 4: Download command labels using the IDs
-            # Build comandi parameter with command IDs
-            comandi_param = ";".join(str(c_id) for c_id in command_ids) + ";"
+            # Step 4: Download command labels, COMMAND_LABELS_CHUNK ids per request.
+            # The panel web UI (jscript4.js) never asks for more than 4 labels at
+            # once: with all ids in one request (31 on an Amica 64 LTE) the panel
+            # answers with a corrupted response (first bytes of the HTTP status
+            # line overwritten, e.g. b'\x02\x04\x02\x18/1.1 200 OK') every time.
             labels_url = f"{self.base_url}{LABELCOMANDI_URL}"
-
-            # Build POST payload
-            payload = f"comandi={comandi_param}"
 
             # Add Referer header as required by the panel
             headers_with_referer = headers.copy()
             headers_with_referer["Referer"] = f"{self.base_url}/index.htm?id=6"
 
-            # Try multiple times to download labels (panel takes time to respond)
-            max_retries = 10
-            text = None
+            max_retries = 5  # per chunk
+            commands: List[Dict[str, Any]] = []
+            failed_chunks = 0
 
-            for attempt in range(1, max_retries + 1):
-                _LOGGER.debug("Downloading command labels (attempt %d/%d): URL=%s, Referer=%s, cookie=%s, payload=%s",
-                             attempt, max_retries, labels_url, headers_with_referer.get("Referer"),
-                             cookie, payload)
+            for chunk_start in range(0, len(command_ids), COMMAND_LABELS_CHUNK):
+                chunk = command_ids[chunk_start:chunk_start + COMMAND_LABELS_CHUNK]
+                payload = "comandi=" + ";".join(str(c_id) for c_id in chunk) + ";"
+                text = None
 
-                try:
-                    async with session.post(labels_url, headers=headers_with_referer, data=payload, timeout=self.timeout) as response:
-                        if response.status == 200:
-                            text = await response.text()
-                            _LOGGER.info("Downloaded command labels successfully on attempt %d (%d bytes)", attempt, len(text))
-                            break
-                        _LOGGER.warning("Attempt %d failed: status %d", attempt, response.status)
-                except (aiohttp.ClientError, asyncio.TimeoutError) as e:
-                    # e.g. corrupted HTTP status line from the panel: retry instead of aborting
-                    _LOGGER.warning("Attempt %d failed: %s", attempt, e)
-                if attempt < max_retries:
-                    await asyncio.sleep(1)  # Wait 1 second between retries
+                for attempt in range(1, max_retries + 1):
+                    _LOGGER.debug("Downloading command labels %s (attempt %d/%d): URL=%s, payload=%s",
+                                  chunk, attempt, max_retries, labels_url, payload)
+                    try:
+                        async with session.post(labels_url, headers=headers_with_referer, data=payload, timeout=self.timeout) as response:
+                            if response.status == 200:
+                                text = await response.text()
+                                break
+                            _LOGGER.warning("Command labels %s attempt %d failed: status %d", chunk, attempt, response.status)
+                    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                        # e.g. corrupted HTTP status line from the panel: retry instead of aborting
+                        _LOGGER.warning("Command labels %s attempt %d failed: %s", chunk, attempt, e)
+                    if attempt < max_retries:
+                        await asyncio.sleep(1)  # Wait 1 second between retries
 
-            if text is None:
-                _LOGGER.warning("Failed to download command labels after %d attempts (keeping cached names)", max_retries)
-                return self._fallback_commands(command_ids)
+                # Step 5: Parse this chunk's labels
+                parsed = self._parser.parse_command_labels(text, chunk) if text is not None else []
+                if parsed:
+                    commands.extend(parsed)
+                else:
+                    failed_chunks += 1
+                    _LOGGER.warning("Failed to get command labels %s (keeping cached names)", chunk)
+                    commands.extend(self._fallback_commands(chunk))
 
-            _LOGGER.debug("Command labels downloaded successfully (%d bytes)", len(text))
-
-            # Step 5: Parse command labels
-            commands = self._parser.parse_command_labels(text, command_ids)
-
-            if commands:
-                _LOGGER.debug("Parsed %d command labels", len(commands))
-                return commands
-            else:
-                _LOGGER.warning("Failed to parse command labels (keeping cached names)")
-                return self._fallback_commands(command_ids)
+            _LOGGER.info("Loaded labels for %d commands (%d request(s) failed)", len(commands), failed_chunks)
+            return commands
 
         except Exception as e:
             _LOGGER.error("Error downloading commands configuration: %s", e)
