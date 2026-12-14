@@ -132,7 +132,7 @@ class CombivoxClimate(CoordinatorEntity, ClimateEntity):
     """One Combivox thermostat ambient."""
 
     _attr_has_entity_name = True
-    _attr_temperature_unit = UnitOfTemperature.CELSIUS
+    _attr_native_temperature_unit = UnitOfTemperature.CELSIUS
     _attr_min_temp = CLIMA_MIN_TEMP
     _attr_max_temp = CLIMA_MAX_TEMP
     _attr_target_temperature_step = CLIMA_TEMP_STEP
@@ -181,11 +181,11 @@ class CombivoxClimate(CoordinatorEntity, ClimateEntity):
         return HVACAction(self._view()["hvac_action"])
 
     @property
-    def current_temperature(self) -> Optional[float]:
+    def native_current_temperature(self) -> Optional[float]:
         return self._view()["current_temperature"]
 
     @property
-    def target_temperature(self) -> Optional[float]:
+    def native_target_temperature(self) -> Optional[float]:
         reported = self._view()["target_temperature"]
         if self._pending_target is not None:
             if reported == self._pending_target or time.monotonic() > self._pending_until:
