@@ -144,8 +144,8 @@ class CombivoxWebClient:
         prev_macros_count = len(self._macros_config) if self._macros_config else 0
         prev_commands_count = len(self._commands_config) if self._commands_config else 0
         prev_zone_ids = set(self._zone_ids) if self._zone_ids else set()
-        prev_macro_ids = set(m.get("id") for m in self._macros_config) if self._macros_config else set()
-        prev_command_ids = set(c.get("id") for c in self._commands_config) if self._commands_config else set()
+        prev_macro_ids = set(m.get("macro_id") for m in self._macros_config) if self._macros_config else set()
+        prev_command_ids = set(c.get("command_id") for c in self._commands_config) if self._commands_config else set()
 
         # Re-download configuration using existing session (don't reauthenticate)
         try:
@@ -185,8 +185,8 @@ class CombivoxWebClient:
             new_macros_count = len(self._macros_config) if self._macros_config else 0
             new_commands_count = len(self._commands_config) if self._commands_config else 0
             new_zone_ids = set(self._zone_ids) if self._zone_ids else set()
-            new_macro_ids = set(m.get("id") for m in self._macros_config) if self._macros_config else set()
-            new_command_ids = set(c.get("id") for c in self._commands_config) if self._commands_config else set()
+            new_macro_ids = set(m.get("macro_id") for m in self._macros_config) if self._macros_config else set()
+            new_command_ids = set(c.get("command_id") for c in self._commands_config) if self._commands_config else set()
 
             # Check for changes
             zones_changed = (prev_zones_count != new_zones_count or
