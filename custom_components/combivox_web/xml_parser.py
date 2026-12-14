@@ -715,6 +715,110 @@ class CombivoxXMLParser:
         return command_states
 
     @staticmethod
+    def parse_ambient_ids(xml_content: str) -> List[Dict[str, int]]:
+        """
+        Parse numAmbProg.xml: pairs of tags c(2n) = ambient id, c(2n+1) = type flags.
+
+        Example: <c0>0</c0><c1>5</c1><c2>1</c2><c3>5</c3> -> ambients 0 and 1, type 5.
+        Type bit0 = the thermostat can be controlled (jscript43.js).
+
+        Returns:
+            [{"ambient_id": 0, "ambient_type": 5}, ...]
+        """
+        try:
+            root = ET.fromstring(xml_content)
+            values = []
+            for i in range(200):
+                tag = root.find(f'c{i}')
+                if tag is None or tag.text is None:
+                    break
+                values.append(int(tag.text.strip()))
+            return [
+                {"ambient_id": values[i], "ambient_type": values[i + 1]}
+                for i in range(0, len(values) - 1, 2)
+            ]
+        except (ET.ParseError, ValueError) as e:
+            _LOGGER.warning("Failed to parse numAmbProg.xml: %s", e)
+            return []
+
+    @staticmethod
+    def parse_ambient_labels(xml_content: str) -> List[Optional[str]]:
+        """
+        Parse labelAmbienti.xml: <response>HEX|HEX|...|</response>, one hex
+        name per requested id, in request order (no "~type" suffix).
+
+        Returns:
+            Names in order; None for an empty/undecodable entry.
+        """
+        try:
+            root = ET.fromstring(xml_content)
+            content = (root.text or "").strip()
+        except ET.ParseError as e:
+            _LOGGER.warning("Failed to parse labelAmbienti.xml: %s", e)
+            return []
+        names: List[Optional[str]] = []
+        parts = content.split('|')
+        if parts and parts[-1] == "":
+            parts = parts[:-1]  # trailing separator
+        for part in parts:
+            try:
+                name = bytes.fromhex(part.strip()).decode('utf-8', errors='replace').strip()
+            except ValueError:
+                name = ""
+            names.append(name or None)
+        return names
+
+    @staticmethod
+    def parse_clima_list(text: str) -> Optional[Dict[int, Dict[str, int]]]:
+        """
+        Parse reqClima.cgi?id=43&req=255: "T|F;T|F;..." one pair per ambient,
+        indexed by ambient id (T = temperature in half degrees, F = state flags).
+
+        Example: "39|1;43|1;43|1;41|1;43|65;47|1;57|1;50|1;"
+
+        Returns:
+            {ambient_id: {"temp": T, "flags": F}} or None if the text is not a list.
+        """
+        if text is None:
+            return None
+        result: Dict[int, Dict[str, int]] = {}
+        entries = [e for e in text.strip().split(';') if e.strip()]
+        for idx, entry in enumerate(entries):
+            parts = entry.split('|')
+            if len(parts) != 2:
+                continue
+            try:
+                result[idx] = {"temp": int(parts[0]), "flags": int(parts[1])}
+            except ValueError:
+                continue
+        return result or None
+
+    @staticmethod
+    def parse_clima_detail(text: str) -> Optional[Dict[str, int]]:
+        """
+        Parse reqClima.cgi?id=45&req=N: "Tamb|Tset|State|nTerm".
+
+        Example (MATRIMONIALE): "41|31|1|4" -> 20.5 C, setpoint 15.5 C,
+        manual, thermostat 4 (the nCmd for execClima.xml).
+        The web UI treats Tamb/Tset = 255 or nTerm = 0 as "not available".
+
+        Returns:
+            {"temp", "setpoint", "flags", "thermostat"} or None.
+        """
+        if not text:
+            return None
+        parts = text.strip().split('|')
+        if len(parts) != 4:
+            return None
+        try:
+            temp, setpoint, flags, thermostat = (int(p) for p in parts)
+        except ValueError:
+            return None
+        if temp == 255 or setpoint == 255 or thermostat == 0:
+            return None
+        return {"temp": temp, "setpoint": setpoint, "flags": flags, "thermostat": thermostat}
+
+    @staticmethod
     def parse_zone_labels(xml_content: str, zone_ids: List[int]) -> List[Dict[str, Any]]:
         """
         Parse the labelZone XML and extract zone names.

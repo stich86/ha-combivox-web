@@ -105,6 +105,20 @@ COMMAND_LABELS_CHUNK = 4
 JSCRIPT_URL = "/jscript.js"      # sN offsets (s17/s18 = command states)
 JSCRIPT4_URL = "/jscript4.js"    # outN / outRfN (command counts)
 
+# Thermostats ("clima"): panel web UI pages index.htm?id=43 (ambients list)
+# and id=45 (one thermostat), see jscript43.js / jscript45.js
+NUMAMBPROG_URL = "/numAmbProg.xml"        # c(2n) = ambient id, c(2n+1) = ambient type flags
+LABELAMBIENTI_URL = "/labelAmbienti.xml"  # POST comandi=id;id;id;id; (max 4) -> HEX|HEX|...
+REQCLIMA_URL = "/reqClima.cgi"            # ?id=43&req=255: all ambients; ?id=45&req=N: one
+EXECCLIMA_URL = "/execClima.xml"          # POST nCmd=<thermostat>&idc=49&val=<setpoint*2>
+EXECCLIMA_SUCCESS_BS = "0D"               # execClima <bs>: 0D = accepted (execCmd uses 05)
+AMBIENT_TYPE_CLIMA = 1                    # ambient type bit0: thermostat can be controlled
+AMBIENT_LABELS_CHUNK = 4                  # max ambient ids per labelAmbienti.xml request
+CLIMA_SCAN_INTERVAL = 30                  # seconds between thermostat polls
+CLIMA_MIN_TEMP = 5.0                      # web UI limits: 10..68 half degrees
+CLIMA_MAX_TEMP = 34.0
+CLIMA_TEMP_STEP = 0.5
+
 # execCmd.xml response: <bs>05</bs> = command accepted (any other value makes
 # the panel web UI show "COMANDO NON ESEGUITO!")
 EXECCMD_SUCCESS_BS = "05"
