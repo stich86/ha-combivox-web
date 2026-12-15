@@ -34,6 +34,7 @@
           "enable_custom_bypass": "Abilita Esclusione Personalizzata",
           "command_types_as_controls": "Tipi di comando come controlli principali",
           "clima_scan_interval": "Intervallo polling termostati (secondi)",
+          "unavailable_after": "Non disponibile dopo (secondi)",
           "clima_separate_devices": "Un dispositivo per termostato"
         },
         "data_description": {
@@ -42,6 +43,7 @@
           "enable_custom_bypass": "Seleziona per mostrare la configurazione Esclusione Personalizzata",
           "command_types_as_controls": "Gli switch dei comandi di questi tipi compaiono come controlli normali (dashboard, assistenti vocali). Gli altri restano nella sezione Configurazione del dispositivo. Il tipo è l'icona impostata in centrale per ogni comando.",
           "clima_scan_interval": "Ogni quanto leggere le temperature dei termostati (10-600 s, predefinito 30). Ogni lettura prende tutti gli ambienti più il setpoint di un ambiente a rotazione.",
+          "unavailable_after": "Con una risposta mancante o errata restano gli ultimi valori letti; le entità diventano non disponibili solo se la centrale non risponde correttamente per questo tempo (10-3600 s, predefinito 60).",
           "clima_separate_devices": "Ogni termostato diventa un dispositivo con il nome dell'ambiente (collegato alla centrale): il nome è solo quello dell'ambiente e si può assegnare alla stanza. Disattivo: i termostati sono entità del dispositivo centrale (\"Combivox Alarm\" seguito dal nome dell'ambiente). Cambiandola l'integrazione si ricarica."
         }
       },

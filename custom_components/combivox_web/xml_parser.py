@@ -229,6 +229,20 @@ class CombivoxXMLParser:
                 _LOGGER.error("Status field <si> not found or empty in XML")
                 return {}
             si = si_element.text
+            # A corrupted answer (bad characters) must not be read as states
+            if any(c not in "0123456789abcdefABCDEF" for c in si.strip()):
+                _LOGGER.warning("Status <si> contains non-hex characters - answer discarded")
+                return {}
+            # Truncated answer: the command states would silently read as OFF
+            if command_layout:
+                needed = max(
+                    command_layout["s17"] + ((command_layout["out_n"] + 7) // 8) * 2,
+                    command_layout["s18"] + command_layout["out_rf_n"] * 2,
+                )
+                if len(si) < needed:
+                    _LOGGER.warning("Status <si> truncated (%d < %d chars) - answer discarded",
+                                    len(si), needed)
+                    return {}
 
             # Find FFFFFF marker (3 consecutive FF bytes = 6 characters)
             # IMPORTANT:
@@ -604,6 +618,7 @@ class CombivoxXMLParser:
                 "alarm_hex": alarm_hex,
                 "command_states": command_states,
                 "command_busy": command_busy,
+                "si_length": len(si),
             }
 
         except Exception as e:

@@ -214,3 +214,15 @@ DOMOTIC_MODULE_FIRST_COMMAND_ID = 145  # Module 0 = commands 145-146, module 1 =
 DATA_COORDINATOR = "coordinator"
 DATA_UPDATE_LISTENER = "update_listener"
 DATA_CONFIG = "config"
+
+# Availability: on a failed poll or a malformed/truncated answer the last good
+# values are kept; entities become unavailable only when the panel has not
+# given a valid answer for this many seconds.
+CONF_UNAVAILABLE_AFTER = "unavailable_after"      # option (s)
+DEFAULT_UNAVAILABLE_AFTER = 60
+UNAVAILABLE_AFTER_MIN = 10
+UNAVAILABLE_AFTER_MAX = 3600
+# A <si> whose length differs from the last good one is treated as a corrupted
+# answer; a new length is accepted after this many consecutive answers
+# (e.g. after a firmware update).
+SI_LENGTH_CHANGE_CONFIRMATIONS = 3

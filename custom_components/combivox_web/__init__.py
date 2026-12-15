@@ -76,6 +76,8 @@ from .const import (
     CONF_CLIMA_SCAN_INTERVAL,
     CLIMA_SCAN_INTERVAL,
     DATA_CLIMA_COORDINATOR,
+    CONF_UNAVAILABLE_AFTER,
+    DEFAULT_UNAVAILABLE_AFTER,
     CONF_CLIMA_SEPARATE_DEVICES,
     DEFAULT_CLIMA_SEPARATE_DEVICES,
     DATA_CLIMA_SEPARATE_DEVICES,
@@ -180,7 +182,9 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     coordinator = CombivoxDataUpdateCoordinator(
         hass=hass,
         client=client,
-        scan_interval=scan_interval
+        scan_interval=scan_interval,
+        unavailable_after=int(entry.options.get(CONF_UNAVAILABLE_AFTER, DEFAULT_UNAVAILABLE_AFTER)
+                              or DEFAULT_UNAVAILABLE_AFTER),
     )
 
     # Preload data
@@ -561,6 +565,14 @@ async def options_update_listener(hass: HomeAssistant, config_entry: ConfigEntry
             _LOGGER.info("Thermostat devices option changed - reloading config entry")
             hass.config_entries.async_schedule_reload(config_entry.entry_id)
             return
+
+    # Unavailability timeout: applied live to both coordinators
+    unavailable_after = int(config_entry.options.get(CONF_UNAVAILABLE_AFTER, DEFAULT_UNAVAILABLE_AFTER)
+                            or DEFAULT_UNAVAILABLE_AFTER)
+    for coord in (entry_data.get(DATA_COORDINATOR), entry_data.get(DATA_CLIMA_COORDINATOR)):
+        if coord is not None and getattr(coord, "unavailable_after", None) != unavailable_after:
+            _LOGGER.info("Unavailability timeout changed to %d seconds", unavailable_after)
+            coord.unavailable_after = unavailable_after
 
     # Thermostat poll interval: applied live to the clima coordinator
     clima_coordinator = entry_data.get(DATA_CLIMA_COORDINATOR)

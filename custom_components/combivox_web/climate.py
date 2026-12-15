@@ -35,6 +35,8 @@ from homeassistant.helpers.update_coordinator import (
 from .base import CombivoxWebClient
 from .clima_model import clima_device_info, climate_view, encode_setpoint
 from .const import (
+    CONF_UNAVAILABLE_AFTER,
+    DEFAULT_UNAVAILABLE_AFTER,
     CONF_CLIMA_SEPARATE_DEVICES,
     DEFAULT_CLIMA_SEPARATE_DEVICES,
     DATA_CLIMA_SEPARATE_DEVICES,
@@ -71,7 +73,10 @@ async def async_setup_entry(
         return
 
     interval = entry.options.get(CONF_CLIMA_SCAN_INTERVAL, CLIMA_SCAN_INTERVAL) or CLIMA_SCAN_INTERVAL
-    coordinator = CombivoxClimaCoordinator(hass, client, [a["ambient_id"] for a in ambients], interval)
+    coordinator = CombivoxClimaCoordinator(
+        hass, client, [a["ambient_id"] for a in ambients], interval,
+        int(entry.options.get(CONF_UNAVAILABLE_AFTER, DEFAULT_UNAVAILABLE_AFTER) or DEFAULT_UNAVAILABLE_AFTER),
+    )
     # Kept so an options change can update the interval without a reload
     hass.data[DOMAIN][entry.entry_id][DATA_CLIMA_COORDINATOR] = coordinator
     # Not async_config_entry_first_refresh: a busy panel must not fail the
@@ -108,7 +113,8 @@ class CombivoxClimaCoordinator(DataUpdateCoordinator):
     """Polls the thermostats, separately from the 5-second alarm status."""
 
     def __init__(self, hass: HomeAssistant, client: CombivoxWebClient, ambient_ids: List[int],
-                 scan_interval: int = CLIMA_SCAN_INTERVAL):
+                 scan_interval: int = CLIMA_SCAN_INTERVAL,
+                 unavailable_after: int = DEFAULT_UNAVAILABLE_AFTER):
         super().__init__(
             hass,
             _LOGGER,
@@ -119,11 +125,35 @@ class CombivoxClimaCoordinator(DataUpdateCoordinator):
         self._ambient_ids = ambient_ids
         self._next = 0
         self.details: Dict[int, Dict[str, int]] = {}
+        self.unavailable_after = unavailable_after
+        self._last_success = time.monotonic()
+        # Last good reading of every ambient: a failed or partial answer keeps them
+        self._last_list: Dict[int, Dict[str, int]] = {}
+
+    def _timeout(self) -> float:
+        # Never shorter than two polls, or a slow interval would flap
+        interval = self.update_interval.total_seconds() if self.update_interval else 0
+        return max(self.unavailable_after, 2 * interval + 5)
 
     async def _async_update_data(self) -> Dict[str, Any]:
-        clima_list = await self.client.get_clima_list()
-        if clima_list is None:
-            raise UpdateFailed("No thermostat data from panel (reqClima)")
+        try:
+            clima_list = await self.client.get_clima_list()
+        except Exception as err:  # pylint: disable=broad-except
+            _LOGGER.debug("reqClima error: %s", err)
+            clima_list = None
+        if not clima_list:
+            elapsed = time.monotonic() - self._last_success
+            if not self._last_list or elapsed >= self._timeout():
+                raise UpdateFailed(
+                    f"No valid thermostat data from panel (reqClima) for {int(elapsed)} seconds")
+            _LOGGER.warning("No valid thermostat data (last valid %d s ago) - keeping last values",
+                            int(elapsed))
+            return {"list": dict(self._last_list), "details": dict(self.details)}
+
+        self._last_success = time.monotonic()
+        # Ambients missing from a partial answer keep their previous reading
+        self._last_list.update(clima_list)
+        clima_list = dict(self._last_list)
 
         # Setpoints: every missing one (first cycle), then one ambient per cycle
         missing = [a for a in self._ambient_ids if a not in self.details]
