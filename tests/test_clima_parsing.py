@@ -93,6 +93,17 @@ class ClimaModelTests(unittest.TestCase):
         self.assertTrue(model.decode_state(129)["summer"])
 
 
+class ClimaDeviceTests(unittest.TestCase):
+    def test_device_per_ambient_linked_to_panel(self):
+        panel = {"identifiers": {("combivox_web", "alarm_192_0_2_1")}, "name": "Combivox Alarm",
+                 "manufacturer": "Combivox", "model": "Amica 64 LTE"}
+        info = model.clima_device_info(panel, 5, "SALA")
+        self.assertEqual(info["identifiers"], {("combivox_web", "alarm_192_0_2_1_clima_5")})
+        self.assertEqual(info["name"], "SALA")
+        self.assertEqual(info["via_device"], ("combivox_web", "alarm_192_0_2_1"))
+        self.assertEqual(info["model"], "Termostato")
+
+
 class ClimateViewTests(unittest.TestCase):
     def test_manual_winter_idle(self):
         view = model.climate_view({"temp": 41, "flags": 1}, {"temp": 41, "setpoint": 31, "flags": 1, "thermostat": 4})

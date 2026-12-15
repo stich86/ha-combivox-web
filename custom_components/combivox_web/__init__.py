@@ -76,6 +76,9 @@ from .const import (
     CONF_CLIMA_SCAN_INTERVAL,
     CLIMA_SCAN_INTERVAL,
     DATA_CLIMA_COORDINATOR,
+    CONF_CLIMA_SEPARATE_DEVICES,
+    DEFAULT_CLIMA_SEPARATE_DEVICES,
+    DATA_CLIMA_SEPARATE_DEVICES,
 )
 
 CONFIG_SCHEMA = vol.Schema({DOMAIN: vol.Schema({})}, extra=vol.ALLOW_EXTRA)
@@ -547,6 +550,15 @@ async def options_update_listener(hass: HomeAssistant, config_entry: ConfigEntry
         new_types = set(config_entry.options.get(CONF_COMMAND_TYPES_AS_CONTROLS, []) or [])
         if new_types != entry_data[DATA_COMMAND_TYPES_AS_CONTROLS]:
             _LOGGER.info("Command types shown as controls changed - reloading config entry")
+            hass.config_entries.async_schedule_reload(config_entry.entry_id)
+            return
+
+    # Thermostat devices are set at creation: reload when the option changes
+    if DATA_CLIMA_SEPARATE_DEVICES in entry_data:
+        separate = bool(config_entry.options.get(CONF_CLIMA_SEPARATE_DEVICES,
+                                                 DEFAULT_CLIMA_SEPARATE_DEVICES))
+        if separate != entry_data[DATA_CLIMA_SEPARATE_DEVICES]:
+            _LOGGER.info("Thermostat devices option changed - reloading config entry")
             hass.config_entries.async_schedule_reload(config_entry.entry_id)
             return
 

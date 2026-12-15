@@ -24,6 +24,7 @@ from homeassistant.config_entries import ConfigEntry
 from homeassistant.const import ATTR_TEMPERATURE, UnitOfTemperature
 from homeassistant.core import HomeAssistant
 from homeassistant.exceptions import HomeAssistantError
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import (
     CoordinatorEntity,
@@ -32,8 +33,11 @@ from homeassistant.helpers.update_coordinator import (
 )
 
 from .base import CombivoxWebClient
-from .clima_model import climate_view, encode_setpoint
+from .clima_model import clima_device_info, climate_view, encode_setpoint
 from .const import (
+    CONF_CLIMA_SEPARATE_DEVICES,
+    DEFAULT_CLIMA_SEPARATE_DEVICES,
+    DATA_CLIMA_SEPARATE_DEVICES,
     DOMAIN,
     DATA_CONFIG,
     AMBIENT_TYPE_CLIMA,
@@ -75,11 +79,29 @@ async def async_setup_entry(
     await coordinator.async_refresh()
 
     device_info = client.get_device_info_for_ha()
+    separate = bool(entry.options.get(CONF_CLIMA_SEPARATE_DEVICES, DEFAULT_CLIMA_SEPARATE_DEVICES))
+    # Kept so the options listener can reload the entry when it changes
+    hass.data[DOMAIN][entry.entry_id][DATA_CLIMA_SEPARATE_DEVICES] = separate
+    if not separate:
+        _detach_clima_devices(hass, entry, device_info)
     async_add_entities(
-        CombivoxClimate(coordinator, client, device_info, a["ambient_id"], a["ambient_name"])
+        CombivoxClimate(coordinator, client, device_info, a["ambient_id"], a["ambient_name"],
+                        separate)
         for a in ambients
     )
     _LOGGER.info("Adding %d thermostats", len(ambients))
+
+
+def _detach_clima_devices(hass: HomeAssistant, entry: ConfigEntry,
+                          panel_info: Dict[str, Any]) -> None:
+    """Remove the per-thermostat devices left over when the option is turned off."""
+    domain, panel_id = next(iter(panel_info["identifiers"]))
+    prefix = f"{panel_id}_clima_"
+    registry = dr.async_get(hass)
+    for device in dr.async_entries_for_config_entry(registry, entry.entry_id):
+        if any(i[0] == domain and str(i[1]).startswith(prefix) for i in device.identifiers):
+            _LOGGER.info("Removing thermostat device %s (separate devices disabled)", device.name)
+            registry.async_update_device(device.id, remove_config_entry_id=entry.entry_id)
 
 
 class CombivoxClimaCoordinator(DataUpdateCoordinator):
@@ -145,13 +167,19 @@ class CombivoxClimate(CoordinatorEntity, ClimateEntity):
         device_info: Dict[str, Any],
         ambient_id: int,
         ambient_name: str,
+        separate_device: bool = False,
     ):
         super().__init__(coordinator)
         self.client = client
         self.ambient_id = ambient_id
         self._attr_unique_id = f"combivox_climate_{ambient_id}"
-        self._attr_name = ambient_name
-        self._attr_device_info = device_info
+        if separate_device:
+            # Own device per ambient: the entity takes the device name (the ambient)
+            self._attr_name = None
+            self._attr_device_info = clima_device_info(device_info, ambient_id, ambient_name)
+        else:
+            self._attr_name = ambient_name
+            self._attr_device_info = device_info
         self._pending_target: Optional[float] = None
         self._pending_until = 0.0
 

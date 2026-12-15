@@ -91,3 +91,20 @@ def climate_view(entry: Optional[Dict[str, int]], detail: Optional[Dict[str, int
         "thermostat": detail.get("thermostat") if detail else None,
         "state_code": state["raw"],
     }
+
+
+def clima_device_info(panel_info: Dict[str, Any], ambient_id: int, ambient_name: str) -> Dict[str, Any]:
+    """Device of one thermostat ambient, linked to the panel device.
+
+    Each thermostat gets its own device named after the ambient, so the
+    entity name is just the ambient ("Sala", not "Combivox Alarm Sala") and
+    the device can be assigned to its room.
+    """
+    panel_identifier = next(iter(panel_info["identifiers"]))
+    return {
+        "identifiers": {(panel_identifier[0], f"{panel_identifier[1]}_clima_{ambient_id}")},
+        "name": ambient_name,
+        "manufacturer": panel_info.get("manufacturer", "Combivox"),
+        "model": "Termostato",
+        "via_device": panel_identifier,
+    }

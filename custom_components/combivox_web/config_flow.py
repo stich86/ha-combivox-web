@@ -44,6 +44,8 @@ from .const import (
     CLIMA_SCAN_INTERVAL,
     CLIMA_SCAN_INTERVAL_MIN,
     CLIMA_SCAN_INTERVAL_MAX,
+    CONF_CLIMA_SEPARATE_DEVICES,
+    DEFAULT_CLIMA_SEPARATE_DEVICES,
     DEFAULT_SCAN_INTERVAL,
     ARM_MODE_NORMAL,
     ARM_MODE_IMMEDIATE,
@@ -135,6 +137,10 @@ class CombivoxOptionsFlowHandler(config_entries.OptionsFlow):
                 default=options.get(CONF_CLIMA_SCAN_INTERVAL, CLIMA_SCAN_INTERVAL),
             ): vol.All(vol.Coerce(int), vol.Range(min=CLIMA_SCAN_INTERVAL_MIN, max=CLIMA_SCAN_INTERVAL_MAX)),
             vol.Optional(
+                CONF_CLIMA_SEPARATE_DEVICES,
+                default=options.get(CONF_CLIMA_SEPARATE_DEVICES, DEFAULT_CLIMA_SEPARATE_DEVICES),
+            ): bool,
+            vol.Optional(
                 CONF_COMMAND_TYPES_AS_CONTROLS,
                 default=[str(t) for t in options.get(CONF_COMMAND_TYPES_AS_CONTROLS, []) or []],
             ): SelectSelector(SelectSelectorConfig(
@@ -210,6 +216,8 @@ class CombivoxOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_MACRO_DISARM: macro_name_to_id(user_input.get(CONF_MACRO_DISARM, "")),
                 CONF_COMMAND_TYPES_AS_CONTROLS: to_int_list(self._general_data.get(CONF_COMMAND_TYPES_AS_CONTROLS, [])),
                 CONF_CLIMA_SCAN_INTERVAL: self._general_data.get(CONF_CLIMA_SCAN_INTERVAL, CLIMA_SCAN_INTERVAL),
+                CONF_CLIMA_SEPARATE_DEVICES: bool(self._general_data.get(
+                    CONF_CLIMA_SEPARATE_DEVICES, DEFAULT_CLIMA_SEPARATE_DEVICES)),
             }
             return self.async_create_entry(title="", data=result)
 

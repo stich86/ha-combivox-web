@@ -123,6 +123,13 @@ CLIMA_MIN_TEMP = 5.0                      # web UI limits: 10..68 half degrees
 CLIMA_MAX_TEMP = 34.0
 CLIMA_TEMP_STEP = 0.5
 
+# Thermostats: one device per ambient (named after it, linked to the panel)
+# instead of entities of the panel device ("Combivox Alarm <ambient>").
+# Changing it reloads the entry.
+CONF_CLIMA_SEPARATE_DEVICES = "clima_separate_devices"   # option (bool)
+DEFAULT_CLIMA_SEPARATE_DEVICES = False
+DATA_CLIMA_SEPARATE_DEVICES = "clima_separate_devices"   # hass.data key
+
 # execCmd.xml response: <bs>05</bs> = command accepted (any other value makes
 # the panel web UI show "COMANDO NON ESEGUITO!")
 EXECCMD_SUCCESS_BS = "05"
