@@ -226,3 +226,9 @@ UNAVAILABLE_AFTER_MAX = 3600
 # answer; a new length is accepted after this many consecutive answers
 # (e.g. after a firmware update).
 SI_LENGTH_CHANGE_CONFIRMATIONS = 3
+
+# Command switches: when enabled, a switch turns ON/OFF only when the panel
+# status reports the change (no optimistic state). Lets time-based covers
+# ("wait for relay confirmation") start timing when the panel output is active.
+CONF_CONFIRMED_COMMAND_STATE = "confirmed_command_state"  # option (bool)
+DEFAULT_CONFIRMED_COMMAND_STATE = False

@@ -35,6 +35,8 @@ class CombivoxDataUpdateCoordinator(DataUpdateCoordinator):
         # Entities keep the last good values until the panel has given no valid
         # answer for this many seconds (a single bad answer is not an outage)
         self.unavailable_after = unavailable_after
+        # Command switches follow the panel status only (no optimistic state)
+        self.confirmed_command_state = False
         self._last_success = time.monotonic()
         # Length of the last good <si>: an answer of a different length is
         # treated as corrupted until it repeats (see _validate_status)

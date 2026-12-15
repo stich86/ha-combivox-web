@@ -5,7 +5,8 @@ from typing import Any, Dict, Optional
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
-from homeassistant.core import HomeAssistant
+from homeassistant.core import HomeAssistant, callback
+from homeassistant.helpers.event import async_call_later
 from homeassistant.helpers.entity import EntityCategory
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
@@ -23,6 +24,10 @@ from .const import (
 from .coordinator import CombivoxDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+# Confirmed command state: extra status reads after a command (seconds from
+# the command), so the panel's ON/OFF is seen quickly instead of at the next poll
+CONFIRM_REFRESH_DELAYS = (1, 2, 3, 5)
 
 
 async def async_setup_entry(
@@ -134,12 +139,27 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
         """Return if entity is available."""
         return not self.coordinator._panel_unavailable
 
+    @callback
+    def _schedule_confirm_refreshes(self) -> None:
+        """Read the panel status a few times right after a command."""
+        @callback
+        def _refresh(_now) -> None:
+            self.hass.async_create_task(self.coordinator._async_refresh_log())
+
+        for delay in CONFIRM_REFRESH_DELAYS:
+            async_call_later(self.hass, delay, _refresh)
+
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
         _LOGGER.info("Turning on command switch %d (%s)", self.command_id, self.command_name)
 
         success = await self.client.execute_command(self.command_id, activate=True)
-        if success:
+        if success and self.coordinator.confirmed_command_state:
+            # State changes only when the panel status reports the output ON
+            _LOGGER.info("Command switch %d (%s) accepted - waiting for panel confirmation",
+                         self.command_id, self.command_name)
+            self._schedule_confirm_refreshes()
+        elif success:
             self._attr_is_on = True
             _LOGGER.info("Command switch %d (%s) turned on successfully", self.command_id, self.command_name)
             self.async_write_ha_state()
@@ -151,7 +171,11 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
         _LOGGER.info("Turning off command switch %d (%s)", self.command_id, self.command_name)
 
         success = await self.client.execute_command(self.command_id, activate=False)
-        if success:
+        if success and self.coordinator.confirmed_command_state:
+            _LOGGER.info("Command switch %d (%s) accepted - waiting for panel confirmation",
+                         self.command_id, self.command_name)
+            self._schedule_confirm_refreshes()
+        elif success:
             self._attr_is_on = False
             _LOGGER.info("Command switch %d (%s) turned off successfully", self.command_id, self.command_name)
             self.async_write_ha_state()
