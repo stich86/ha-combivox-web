@@ -161,6 +161,40 @@ class SwitchOffTests(unittest.IsolatedAsyncioTestCase):
         await sw.async_turn_off()
         client.execute_command.assert_not_awaited()
 
+    async def test_duplicate_off_while_queued_not_sent(self):
+        # cover STOP (OFF) then OPEN (OFF of this direction again): one OFF only
+        sw, client = self.switch({173: True})
+        gate = asyncio.Event()
+
+        async def slow(command_id, activate):
+            await gate.wait()
+            return True
+        client.execute_command = AsyncMock(side_effect=slow)
+        first = asyncio.create_task(sw.async_turn_off())
+        await asyncio.sleep(0)
+        await sw.async_turn_off()
+        gate.set()
+        await first
+        client.execute_command.assert_awaited_once_with(173, activate=False)
+        self.assertEqual(sw._inflight, [])
+
+    async def test_on_after_queued_off_is_sent(self):
+        sw, client = self.switch({173: True})
+        gate = asyncio.Event()
+
+        async def slow(command_id, activate):
+            await gate.wait()
+            return True
+        client.execute_command = AsyncMock(side_effect=slow)
+        first = asyncio.create_task(sw.async_turn_off())
+        await asyncio.sleep(0)
+        second = asyncio.create_task(sw.async_turn_on())
+        await asyncio.sleep(0)
+        gate.set()
+        await asyncio.gather(first, second)
+        self.assertEqual([c.kwargs["activate"] for c in client.execute_command.await_args_list],
+                         [False, True])
+
     async def test_off_sent_without_panel_data(self):
         sw, client = self.switch({})
         sw.coordinator.data = None

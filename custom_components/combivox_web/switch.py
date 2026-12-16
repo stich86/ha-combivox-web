@@ -106,6 +106,8 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
         self._attr_is_on = False
         # Monotonic time of the last command sent from HA to this switch
         self._last_command: Optional[float] = None
+        # Commands for this switch queued or in progress (True = ON, False = OFF)
+        self._inflight: list = []
 
         # Create unique ID based on command ID
         self._attr_unique_id = f"combivox_switch_{command_id}"
@@ -158,10 +160,14 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
+        if self._inflight and self._inflight[-1] is True:
+            _LOGGER.debug("Command switch %d (%s) ON already queued - not sent again",
+                          self.command_id, self.command_name)
+            return
         _LOGGER.info("Turning on command switch %d (%s)", self.command_id, self.command_name)
         self._last_command = time.monotonic()
 
-        success = await self.client.execute_command(self.command_id, activate=True)
+        success = await self._execute(True)
         if success and self.coordinator.confirmed_command_state:
             # State changes only when the panel status reports the output ON
             _LOGGER.info("Command switch %d (%s) accepted - waiting for panel confirmation",
@@ -173,6 +179,14 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
             self.async_write_ha_state()
         else:
             _LOGGER.error("Failed to turn on command switch %d (%s)", self.command_id, self.command_name)
+
+    async def _execute(self, activate: bool) -> bool:
+        """Send the command through the client queue, tracking it while queued."""
+        self._inflight.append(activate)
+        try:
+            return await self.client.execute_command(self.command_id, activate=activate)
+        finally:
+            self._inflight.remove(activate)
 
     def _panel_reports_off(self) -> bool:
         """True if the panel status says this output is OFF and nothing is pending.
@@ -201,10 +215,18 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
             self.async_write_ha_state()
             return
 
+        if self._inflight and self._inflight[-1] is False:
+            # Same OFF already waiting in the panel queue (e.g. a cover sends
+            # STOP and then OFF of the opposite direction): sending it twice
+            # only delays the command after it
+            _LOGGER.debug("Command switch %d (%s) OFF already queued - not sent again",
+                          self.command_id, self.command_name)
+            return
+
         _LOGGER.info("Turning off command switch %d (%s)", self.command_id, self.command_name)
         self._last_command = time.monotonic()
 
-        success = await self.client.execute_command(self.command_id, activate=False)
+        success = await self._execute(False)
         if success and self.coordinator.confirmed_command_state:
             _LOGGER.info("Command switch %d (%s) accepted - waiting for panel confirmation",
                          self.command_id, self.command_name)
