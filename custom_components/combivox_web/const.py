@@ -134,6 +134,13 @@ DATA_CLIMA_SEPARATE_DEVICES = "clima_separate_devices"   # hass.data key
 # the panel web UI show "COMANDO NON ESEGUITO!")
 EXECCMD_SUCCESS_BS = "05"
 
+# After execCmd, wait for the panel to finish (status byte s3 back from 05)
+# before the next command: poll every COMMAND_DONE_POLL s, at most
+# COMMAND_DONE_TIMEOUT s; COMMAND_DONE_FALLBACK s when s3 is unknown
+COMMAND_DONE_POLL = 0.5
+COMMAND_DONE_TIMEOUT = 8
+COMMAND_DONE_FALLBACK = 2
+
 # Command type after "~" in labelComandi.xml: only selects the icon in the
 # panel web UI (jscript4.js bCmds); it does not change the command behaviour.
 COMMAND_TYPE_TO_ICON = {

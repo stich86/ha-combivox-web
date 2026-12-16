@@ -1,6 +1,7 @@
 """Switches for Combivox Amica Web integration."""
 
 import logging
+import time
 from typing import Any, Dict, Optional
 
 from homeassistant.components.switch import SwitchEntity
@@ -28,6 +29,10 @@ _LOGGER = logging.getLogger(__name__)
 # Confirmed command state: extra status reads after a command (seconds from
 # the command), so the panel's ON/OFF is seen quickly instead of at the next poll
 CONFIRM_REFRESH_DELAYS = (1, 2, 3, 5)
+
+# A command sent to a switch less than this many seconds ago may not show in
+# the panel status yet: OFF is then always sent
+RECENT_COMMAND_WINDOW = 15
 
 
 async def async_setup_entry(
@@ -99,6 +104,8 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
         # State is read from coordinator.data, not optimistic
         # Initialized as False, will be updated from actual panel state
         self._attr_is_on = False
+        # Monotonic time of the last command sent from HA to this switch
+        self._last_command: Optional[float] = None
 
         # Create unique ID based on command ID
         self._attr_unique_id = f"combivox_switch_{command_id}"
@@ -152,6 +159,7 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
     async def async_turn_on(self, **kwargs: Any) -> None:
         """Turn the switch on."""
         _LOGGER.info("Turning on command switch %d (%s)", self.command_id, self.command_name)
+        self._last_command = time.monotonic()
 
         success = await self.client.execute_command(self.command_id, activate=True)
         if success and self.coordinator.confirmed_command_state:
@@ -166,9 +174,35 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
         else:
             _LOGGER.error("Failed to turn on command switch %d (%s)", self.command_id, self.command_name)
 
+    def _panel_reports_off(self) -> bool:
+        """True if the panel status says this output is OFF and nothing is pending.
+
+        Not trusted while the panel is executing a command or within
+        RECENT_COMMAND_WINDOW seconds of a command sent to this switch (the
+        status may not show that command yet).
+        """
+        data = self.coordinator.data
+        if not data or data.get("command_busy"):
+            return False
+        if (self._last_command is not None
+                and time.monotonic() - self._last_command < RECENT_COMMAND_WINDOW):
+            return False
+        return not data.get("command_states", {}).get(self.command_id, False)
+
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
+        if self._panel_reports_off():
+            # No command for an output that is already OFF: the panel would
+            # be busy with it and drop the command that follows (e.g. a cover
+            # turns the opposite direction off before turning its own on)
+            _LOGGER.debug("Command switch %d (%s) already off on the panel - not sent",
+                          self.command_id, self.command_name)
+            self._attr_is_on = False
+            self.async_write_ha_state()
+            return
+
         _LOGGER.info("Turning off command switch %d (%s)", self.command_id, self.command_name)
+        self._last_command = time.monotonic()
 
         success = await self.client.execute_command(self.command_id, activate=False)
         if success and self.coordinator.confirmed_command_state:

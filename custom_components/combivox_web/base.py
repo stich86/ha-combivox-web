@@ -28,6 +28,9 @@ from .const import (
     JSCRIPT_URL,
     JSCRIPT4_URL,
     EXECCMD_SUCCESS_BS,
+    COMMAND_DONE_POLL,
+    COMMAND_DONE_TIMEOUT,
+    COMMAND_DONE_FALLBACK,
     COMMAND_LABELS_CHUNK,
     NUMAMBPROG_URL,
     LABELAMBIENTI_URL,
@@ -93,6 +96,11 @@ class CombivoxWebClient:
         self._ambients_config: List[Dict[str, Any]] = []  # thermostat ambients (id, type, name)
         self._zone_ids: List[int] = []  # Active zone IDs from numZoneProg.xml
         self._device_info: Optional[Dict[str, Any]] = None
+        # execCmd requests are sent one at a time: the panel answers "accepted"
+        # (bs=05) to a command sent while it is still executing the previous
+        # one, but drops it (seen on Amica 64 LTE: OFF of one output followed
+        # by ON of another -> the ON is lost)
+        self._command_lock = asyncio.Lock()
 
     def is_config_loaded(self) -> bool:
         """
@@ -1580,7 +1588,45 @@ class CombivoxWebClient:
 
     async def execute_command(self, command_id: int, activate: bool = True) -> bool:
         """
-        Execute a command (button or switch).
+        Execute a command, one at a time.
+
+        Commands are queued: each one is sent only after the panel has finished
+        the previous one (status byte s3 no longer 05, as the panel web UI
+        waits). See _send_command for the request itself.
+        """
+        async with self._command_lock:
+            success = await self._send_command(command_id, activate)
+            if success:
+                await self._wait_command_done(command_id)
+            return success
+
+    async def _wait_command_done(self, command_id: int) -> None:
+        """Wait until the panel status no longer reports a command in progress.
+
+        Gives up after COMMAND_DONE_TIMEOUT seconds (the next command is then
+        sent anyway). Without the command layout (s3 unknown) waits a fixed
+        COMMAND_DONE_FALLBACK seconds.
+        """
+        loop = asyncio.get_running_loop()
+        if not self._command_layout or self._command_layout.get("s3") is None:
+            await asyncio.sleep(COMMAND_DONE_FALLBACK)
+            return
+        deadline = loop.time() + COMMAND_DONE_TIMEOUT
+        await asyncio.sleep(COMMAND_DONE_POLL)
+        while True:
+            status = await self.get_status()
+            if status is not None and not status.get("command_busy", False):
+                _LOGGER.debug("Command %d: panel done", command_id)
+                return
+            if loop.time() >= deadline:
+                _LOGGER.warning("Command %d: panel still busy after %ss, sending the next command anyway",
+                                command_id, COMMAND_DONE_TIMEOUT)
+                return
+            await asyncio.sleep(COMMAND_DONE_POLL)
+
+    async def _send_command(self, command_id: int, activate: bool = True) -> bool:
+        """
+        Send a command (button or switch).
 
         Sends a POST command to execCmd.xml.
         Payload format: nCmd=command_id&idc=49&val=7 (activate) or val=0 (deactivate)
