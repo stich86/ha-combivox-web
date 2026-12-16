@@ -23,6 +23,7 @@ Home Assistant integration for Combivox alarm panels (Amica/Elisa series) via Am
 - **Alarm Control Panel**: Arm Away/Home/Night, Custom Bypass (optional) and Disarm with configurable arm modes
 - **Zone Bypass Buttons**: Toggle zone inclusion/exclusion
 - **Macro/Scenario Buttons**: Execute panel macros and scenarios
+- **Command Switches**: Turn the panel's programmed commands (domotic outputs, e.g. lights, shutters, gates) on and off, with their state read from the panel
 - **System Sensors**: Device model, alarm state, GSM status (signal, operator), anomalies
 - **Label Caching**: Saves zone/area/macro names to JSON file for fast loading
 - **Smart Polling**: Single unified coordinator for efficient updates

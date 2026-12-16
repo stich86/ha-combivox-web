@@ -173,6 +173,7 @@ class CombivoxXMLParser:
         max_aree: int = 8,
         zone_ids: List[int] = None,
         device_variant: Optional[str] = None,
+        command_layout: Optional[Dict[str, int]] = None,
     ) -> Dict[str, Any]:
         """
         Parse the status XML and extract:
@@ -192,6 +193,10 @@ class CombivoxXMLParser:
             max_aree: Maximum number of areas (detected from labelAree.xml)
             zone_ids: List of active zone IDs (from numZoneProg.xml), if None uses zones_config
             device_variant: Device variant identified from jscript9.js
+            command_layout: Command state offsets read from the panel's own
+                jscript.js / jscript4.js (see parse_command_layout). When
+                given, command states are read from it; otherwise the legacy
+                fixed offsets from the end of <si> are used.
 
         Returns:
             Dict with:
@@ -468,7 +473,13 @@ class CombivoxXMLParser:
             # Structure: 520 chars (260 bytes) from end, then 10 bytes (20 hex chars) of command states
             # Each byte represents 8 commands (1 bit per command), max 80 commands with 10 bytes
             command_states = {}
-            if len(si) >= 520:  # Need at least 520 characters
+            command_busy = False
+            if command_layout:
+                command_states = CombivoxXMLParser.parse_command_states(si, command_layout)
+                s3 = command_layout.get("s3")
+                if s3 is not None and len(si) >= s3 + 2:
+                    command_busy = si[s3:s3 + 2] == "05"
+            elif len(si) >= 520:  # Need at least 520 characters
                 try:
                     # Get the 10 bytes of command states (20 hex characters)
                     # They start 520 chars from end, so from position len(si)-520
@@ -516,7 +527,9 @@ class CombivoxXMLParser:
             # Byte 0 = Channel A, Byte 1 = Channel B
             # Each channel: 00 = OFF, 07 = ON
             # Each module generates 2 commands (e.g., module 0 = commands 81-82)
-            if len(si) >= 484:  # Need at least 484 characters
+            if command_layout:
+                pass  # Already parsed above from the panel's own layout
+            elif len(si) >= 484:  # Need at least 484 characters
                 try:
                     # Get the 64 bytes (128 hex characters) of domotic module states
                     # They start 484 chars from end, so from position len(si)-484
@@ -589,12 +602,117 @@ class CombivoxXMLParser:
                 "zones": zones,
                 "alarm_state": alarm_state,
                 "alarm_hex": alarm_hex,
-                "command_states": command_states
+                "command_states": command_states,
+                "command_busy": command_busy,
             }
 
         except Exception as e:
             _LOGGER.error("Error parsing status.xml: %s", e)
             return {}
+
+    @staticmethod
+    def parse_command_layout(jscript: str, jscript4: str) -> Optional[Dict[str, int]]:
+        """
+        Read the command state layout from the panel's own JavaScript files.
+
+        The panel web UI (jscript4.js, "Comandi" page) reads command states
+        from <si> using variables published by the panel itself:
+        - jscript.js:  s17 / s18 = hex offsets from the start of <si>
+          (s17 = start of the bitmap of commands 1..outN, s18 = start of
+          one byte per command outN+1..outN+outRfN)
+        - jscript4.js: outN (bitmap commands), outRfN (byte commands)
+
+        Example (Amica 64 LTE + Amicaweb PLUS, fw 6.9 / 3.9):
+        s17=826, s18=862, outN=144, outRfN=64.
+
+        Returns:
+            {"s17", "s18", "out_n", "out_rf_n"[, "s3"]} or None if not found/invalid.
+        """
+        import re
+
+        try:
+            s_vars = {
+                int(num): int(val)
+                for num, val in re.findall(r'\bs(\d+)\s*=\s*(\d+)\s*;', jscript or "")
+            }
+            s17 = s_vars.get(17)
+            s18 = s_vars.get(18)
+            out_n_match = re.search(r'\boutN\s*=\s*(\d+)', jscript4 or "")
+            out_rf_match = re.search(r'\boutRfN\s*=\s*(\d+)', jscript4 or "")
+
+            if s17 is None or s18 is None or not out_n_match or not out_rf_match:
+                _LOGGER.debug("Command layout not found (s17=%s, s18=%s, outN=%s, outRfN=%s)",
+                              s17, s18, bool(out_n_match), bool(out_rf_match))
+                return None
+
+            layout = {
+                "s17": s17,
+                "s18": s18,
+                "out_n": int(out_n_match.group(1)),
+                "out_rf_n": int(out_rf_match.group(1)),
+            }
+            # s3 = "command in progress" byte (the web UI writes 05 there
+            # after execCmd and waits until the panel clears it)
+            if 3 in s_vars:
+                layout["s3"] = s_vars[3]
+
+            # Sanity check: the bitmap must hold outN bits between s17 and s18
+            bitmap_bytes = (s18 - s17) // 2
+            if s18 <= s17 or (s18 - s17) % 2 or bitmap_bytes * 8 < layout["out_n"]:
+                _LOGGER.warning("Inconsistent command layout, ignoring it: %s", layout)
+                return None
+
+            _LOGGER.debug("Command layout from panel: %s", layout)
+            return layout
+
+        except (ValueError, TypeError) as e:
+            _LOGGER.warning("Failed to parse command layout: %s", e)
+            return None
+
+    @staticmethod
+    def parse_command_states(si: str, layout: Dict[str, int]) -> Dict[int, bool]:
+        """
+        Parse command states from <si> with the layout published by the panel.
+
+        Same logic as the panel web UI (jscript4.js CheckCommandState):
+        - command_id <= outN: bit (id-1)%8 of byte (id-1)//8 starting at s17
+        - command_id >  outN: one byte per command starting at s18,
+          index id-outN-1; 0 = OFF, 1..7 = ON (intermediate values are
+          dimmer levels, 7 = fully on)
+
+        Returns:
+            {command_id: is_on} for every command present in <si>.
+        """
+        command_states: Dict[int, bool] = {}
+        s17 = layout["s17"]
+        s18 = layout["s18"]
+        out_n = layout["out_n"]
+        out_rf_n = layout["out_rf_n"]
+
+        try:
+            for byte_idx in range((out_n + 7) // 8):
+                pos = s17 + byte_idx * 2
+                if pos + 2 > len(si):
+                    break
+                byte_val = int(si[pos:pos + 2], 16)
+                for bit_idx in range(8):
+                    command_id = byte_idx * 8 + bit_idx + 1
+                    if command_id > out_n:
+                        break
+                    command_states[command_id] = bool((byte_val >> bit_idx) & 1)
+
+            for idx in range(out_rf_n):
+                pos = s18 + idx * 2
+                if pos + 2 > len(si):
+                    break
+                command_states[out_n + 1 + idx] = int(si[pos:pos + 2], 16) > 0
+
+        except ValueError as e:
+            _LOGGER.warning("Failed to parse command states with panel layout: %s", e)
+
+        _LOGGER.debug("Active commands (panel layout): %s",
+                      [cid for cid, on in command_states.items() if on])
+        return command_states
 
     @staticmethod
     def parse_zone_labels(xml_content: str, zone_ids: List[int]) -> List[Dict[str, Any]]:
@@ -874,7 +992,8 @@ class CombivoxXMLParser:
 
                 try:
                     # Decode hex to string
-                    name = bytes.fromhex(hex_name).decode('utf-8')
+                    # errors="replace": a single non-UTF-8 byte must not drop the label
+                    name = bytes.fromhex(hex_name).decode('utf-8', errors='replace').strip()
 
                     # All commands are switches (the type after tilde is only for web UI display)
                     command_type = "switch"

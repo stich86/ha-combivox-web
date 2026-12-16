@@ -95,6 +95,16 @@ NUMMEMPROG_URL = "/numMemProg.xml"
 LABELMEM_URL = "/labelMem.xml"
 NUMCOMANDIPROG_URL = "/numComandiProg.xml"
 LABELCOMANDI_URL = "/labelComandi.xml"
+# Max command ids per labelComandi.xml request (same as the panel web UI):
+# larger requests make the panel send a corrupted HTTP response
+COMMAND_LABELS_CHUNK = 4
+# Panel JS files that publish the <si> layout used by the web UI
+JSCRIPT_URL = "/jscript.js"      # sN offsets (s17/s18 = command states)
+JSCRIPT4_URL = "/jscript4.js"    # outN / outRfN (command counts)
+
+# execCmd.xml response: <bs>05</bs> = command accepted (any other value makes
+# the panel web UI show "COMANDO NON ESEGUITO!")
+EXECCMD_SUCCESS_BS = "05"
 
 # Trouble ID to description mapping (from labelTrouble.xml t0-t15)
 TROUBLE_ID_TO_DESCRIPTION = {
