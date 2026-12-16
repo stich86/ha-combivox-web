@@ -71,6 +71,18 @@ from .const import (
     CONF_MACRO_DISARM,
     CONF_SCAN_INTERVAL,
     DEFAULT_SCAN_INTERVAL,
+    CONF_COMMAND_TYPES_AS_CONTROLS,
+    DATA_COMMAND_TYPES_AS_CONTROLS,
+    CONF_CLIMA_SCAN_INTERVAL,
+    CLIMA_SCAN_INTERVAL,
+    DATA_CLIMA_COORDINATOR,
+    CONF_UNAVAILABLE_AFTER,
+    DEFAULT_UNAVAILABLE_AFTER,
+    CONF_CONFIRMED_COMMAND_STATE,
+    DEFAULT_CONFIRMED_COMMAND_STATE,
+    CONF_CLIMA_SEPARATE_DEVICES,
+    DEFAULT_CLIMA_SEPARATE_DEVICES,
+    DATA_CLIMA_SEPARATE_DEVICES,
 )
 
 CONFIG_SCHEMA = vol.Schema({DOMAIN: vol.Schema({})}, extra=vol.ALLOW_EXTRA)
@@ -81,6 +93,7 @@ PLATFORMS = [
     Platform.ALARM_CONTROL_PANEL,
     Platform.BUTTON,
     Platform.SWITCH,
+    Platform.CLIMATE,
 ]
 
 
@@ -171,8 +184,12 @@ async def async_setup_entry(hass: HomeAssistant, entry: ConfigEntry):
     coordinator = CombivoxDataUpdateCoordinator(
         hass=hass,
         client=client,
-        scan_interval=scan_interval
+        scan_interval=scan_interval,
+        unavailable_after=int(entry.options.get(CONF_UNAVAILABLE_AFTER, DEFAULT_UNAVAILABLE_AFTER)
+                              or DEFAULT_UNAVAILABLE_AFTER),
     )
+    coordinator.confirmed_command_state = bool(
+        entry.options.get(CONF_CONFIRMED_COMMAND_STATE, DEFAULT_CONFIRMED_COMMAND_STATE))
 
     # Preload data
     await coordinator.async_config_entry_first_refresh()
@@ -533,6 +550,46 @@ async def options_update_listener(hass: HomeAssistant, config_entry: ConfigEntry
     # option changes: the reload will rebuild coordinator and entities.
     if await _handle_pin_change(hass, config_entry):
         return
+
+    # Entity category of command switches is set at creation: reload the entry
+    # when the command types shown as primary controls change.
+    entry_data = hass.data.get(DOMAIN, {}).get(config_entry.entry_id, {})
+    if DATA_COMMAND_TYPES_AS_CONTROLS in entry_data:
+        new_types = set(config_entry.options.get(CONF_COMMAND_TYPES_AS_CONTROLS, []) or [])
+        if new_types != entry_data[DATA_COMMAND_TYPES_AS_CONTROLS]:
+            _LOGGER.info("Command types shown as controls changed - reloading config entry")
+            hass.config_entries.async_schedule_reload(config_entry.entry_id)
+            return
+
+    # Thermostat devices are set at creation: reload when the option changes
+    if DATA_CLIMA_SEPARATE_DEVICES in entry_data:
+        separate = bool(config_entry.options.get(CONF_CLIMA_SEPARATE_DEVICES,
+                                                 DEFAULT_CLIMA_SEPARATE_DEVICES))
+        if separate != entry_data[DATA_CLIMA_SEPARATE_DEVICES]:
+            _LOGGER.info("Thermostat devices option changed - reloading config entry")
+            hass.config_entries.async_schedule_reload(config_entry.entry_id)
+            return
+
+    # Unavailability timeout: applied live to both coordinators
+    unavailable_after = int(config_entry.options.get(CONF_UNAVAILABLE_AFTER, DEFAULT_UNAVAILABLE_AFTER)
+                            or DEFAULT_UNAVAILABLE_AFTER)
+    for coord in (entry_data.get(DATA_COORDINATOR), entry_data.get(DATA_CLIMA_COORDINATOR)):
+        if coord is not None and getattr(coord, "unavailable_after", None) != unavailable_after:
+            _LOGGER.info("Unavailability timeout changed to %d seconds", unavailable_after)
+            coord.unavailable_after = unavailable_after
+
+    # Confirmed command state: read by the switches at every command
+    if entry_data.get(DATA_COORDINATOR) is not None:
+        entry_data[DATA_COORDINATOR].confirmed_command_state = bool(
+            config_entry.options.get(CONF_CONFIRMED_COMMAND_STATE, DEFAULT_CONFIRMED_COMMAND_STATE))
+
+    # Thermostat poll interval: applied live to the clima coordinator
+    clima_coordinator = entry_data.get(DATA_CLIMA_COORDINATOR)
+    if clima_coordinator is not None:
+        clima_interval = config_entry.options.get(CONF_CLIMA_SCAN_INTERVAL, CLIMA_SCAN_INTERVAL) or CLIMA_SCAN_INTERVAL
+        if clima_coordinator.update_interval != timedelta(seconds=clima_interval):
+            _LOGGER.info("Thermostat poll interval changed to %d seconds", clima_interval)
+            clima_coordinator.update_interval = timedelta(seconds=clima_interval)
 
     # Get coordinator (required for scan interval updates)
     coordinator = hass.data.get(DOMAIN, {}).get(config_entry.entry_id, {}).get(DATA_COORDINATOR)

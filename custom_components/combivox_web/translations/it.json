@@ -31,12 +31,22 @@
         "data": {
           "code": "Codice PIN Master",
           "scan_interval": "Intervallo Polling Stato (secondi)",
-          "enable_custom_bypass": "Abilita Esclusione Personalizzata"
+          "enable_custom_bypass": "Abilita Esclusione Personalizzata",
+          "command_types_as_controls": "Tipi di comando come controlli principali",
+          "clima_scan_interval": "Intervallo polling termostati (secondi)",
+          "unavailable_after": "Non disponibile dopo (secondi)",
+          "confirmed_command_state": "Stato comandi confermato dalla centrale",
+          "clima_separate_devices": "Un dispositivo per termostato"
         },
         "data_description": {
           "code": "Codice PIN master per operazioni di inserimento/disinserimento",
           "scan_interval": "Intervallo di polling stato in secondi (predefinito: 5, range consigliato: 3-20)",
-          "enable_custom_bypass": "Seleziona per mostrare la configurazione Esclusione Personalizzata"
+          "enable_custom_bypass": "Seleziona per mostrare la configurazione Esclusione Personalizzata",
+          "command_types_as_controls": "Gli switch dei comandi di questi tipi compaiono come controlli normali (dashboard, assistenti vocali). Gli altri restano nella sezione Configurazione del dispositivo. Il tipo è l'icona impostata in centrale per ogni comando.",
+          "clima_scan_interval": "Ogni quanto leggere le temperature dei termostati (10-600 s, predefinito 30). Ogni lettura prende tutti gli ambienti più il setpoint di un ambiente a rotazione.",
+          "unavailable_after": "Con una risposta mancante o errata restano gli ultimi valori letti; le entità diventano non disponibili solo se la centrale non risponde correttamente per questo tempo (10-3600 s, predefinito 60).",
+          "confirmed_command_state": "Gli interruttori dei comandi diventano ON/OFF solo quando lo stato della centrale lo conferma, non appena il comando viene accettato. Da usare con le cover a tempo (\"attendi la conferma del relè\") per far partire il tempo quando l'uscita è davvero attiva.",
+          "clima_separate_devices": "Ogni termostato diventa un dispositivo con il nome dell'ambiente (collegato alla centrale): il nome è solo quello dell'ambiente e si può assegnare alla stanza. Disattivo: i termostati sono entità del dispositivo centrale (\"Combivox Alarm\" seguito dal nome dell'ambiente). Cambiandola l'integrazione si ricarica."
         }
       },
       "modes": {
@@ -83,6 +93,21 @@
         "normal": "Normale",
         "immediate": "Immediato",
         "forced": "Forzato"
+      }
+    },
+    "command_type": {
+      "options": {
+        "1": "Luci",
+        "2": "Cancello",
+        "3": "Riscaldamento",
+        "4": "Condizionatore",
+        "5": "Irrigatore",
+        "6": "Tapparella",
+        "7": "Serranda",
+        "8": "Termostato",
+        "9": "Porta",
+        "10": "Chime",
+        "11": "Termostato (2)"
       }
     }
   },
@@ -141,6 +166,9 @@
     "button": {
       "clear_alarm_memory": {
         "name": "Cancella Memoria Allarmi"
+      },
+      "reload_configuration": {
+        "name": "Ricarica configurazione"
       }
     },
     "alarm_control_panel": {

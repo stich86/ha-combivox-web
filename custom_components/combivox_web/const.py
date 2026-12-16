@@ -17,6 +17,9 @@ CONF_ARM_MODE_NIGHT = "arm_mode_night"
 CONF_ARM_MODE_CUSTOM_BYPASS = "arm_mode_custom_bypass"
 CONF_SCAN_INTERVAL = "scan_interval"
 CONF_ENABLE_CUSTOM_BYPASS = "enable_custom_bypass"
+# Command types (icon_type from labelComandi.xml) whose switches are shown as
+# primary controls (no entity category). Empty = all commands stay "config".
+CONF_COMMAND_TYPES_AS_CONTROLS = "command_types_as_controls"
 
 # Macro mapping configuration
 CONF_MACRO_AWAY = "macro_away"
@@ -95,6 +98,67 @@ NUMMEMPROG_URL = "/numMemProg.xml"
 LABELMEM_URL = "/labelMem.xml"
 NUMCOMANDIPROG_URL = "/numComandiProg.xml"
 LABELCOMANDI_URL = "/labelComandi.xml"
+# Max command ids per labelComandi.xml request (same as the panel web UI):
+# larger requests make the panel send a corrupted HTTP response
+COMMAND_LABELS_CHUNK = 4
+# Panel JS files that publish the <si> layout used by the web UI
+JSCRIPT_URL = "/jscript.js"      # sN offsets (s17/s18 = command states)
+JSCRIPT4_URL = "/jscript4.js"    # outN / outRfN (command counts)
+
+# Thermostats ("clima"): panel web UI pages index.htm?id=43 (ambients list)
+# and id=45 (one thermostat), see jscript43.js / jscript45.js
+NUMAMBPROG_URL = "/numAmbProg.xml"        # c(2n) = ambient id, c(2n+1) = ambient type flags
+LABELAMBIENTI_URL = "/labelAmbienti.xml"  # POST comandi=id;id;id;id; (max 4) -> HEX|HEX|...
+REQCLIMA_URL = "/reqClima.cgi"            # ?id=43&req=255: all ambients; ?id=45&req=N: one
+EXECCLIMA_URL = "/execClima.xml"          # POST nCmd=<thermostat>&idc=49&val=<setpoint*2>
+EXECCLIMA_SUCCESS_BS = "0D"               # execClima <bs>: 0D = accepted (execCmd uses 05)
+AMBIENT_TYPE_CLIMA = 1                    # ambient type bit0: thermostat can be controlled
+AMBIENT_LABELS_CHUNK = 4                  # max ambient ids per labelAmbienti.xml request
+CLIMA_SCAN_INTERVAL = 30                  # default seconds between thermostat polls
+CONF_CLIMA_SCAN_INTERVAL = "clima_scan_interval"  # option: thermostat poll interval (s)
+CLIMA_SCAN_INTERVAL_MIN = 10
+CLIMA_SCAN_INTERVAL_MAX = 600
+DATA_CLIMA_COORDINATOR = "clima_coordinator"      # hass.data key
+CLIMA_MIN_TEMP = 5.0                      # web UI limits: 10..68 half degrees
+CLIMA_MAX_TEMP = 34.0
+CLIMA_TEMP_STEP = 0.5
+
+# Thermostats: one device per ambient (named after it, linked to the panel)
+# instead of entities of the panel device ("Combivox Alarm <ambient>").
+# Changing it reloads the entry.
+CONF_CLIMA_SEPARATE_DEVICES = "clima_separate_devices"   # option (bool)
+DEFAULT_CLIMA_SEPARATE_DEVICES = False
+DATA_CLIMA_SEPARATE_DEVICES = "clima_separate_devices"   # hass.data key
+
+# execCmd.xml response: <bs>05</bs> = command accepted (any other value makes
+# the panel web UI show "COMANDO NON ESEGUITO!")
+EXECCMD_SUCCESS_BS = "05"
+
+# After execCmd, wait for the panel to finish (status byte s3 back from 05)
+# before the next command: poll every COMMAND_DONE_POLL s, at most
+# COMMAND_DONE_TIMEOUT s; COMMAND_DONE_FALLBACK s when s3 is unknown
+COMMAND_DONE_POLL = 0.5
+COMMAND_DONE_TIMEOUT = 8
+COMMAND_DONE_FALLBACK = 2
+
+# Command type after "~" in labelComandi.xml: only selects the icon in the
+# panel web UI (jscript4.js bCmds); it does not change the command behaviour.
+COMMAND_TYPE_TO_ICON = {
+    1: "mdi:lightbulb",          # Luci
+    2: "mdi:gate",               # Cancello
+    3: "mdi:radiator",           # Riscaldamento
+    4: "mdi:air-conditioner",    # Condizionatore
+    5: "mdi:sprinkler",          # Irrigatore
+    6: "mdi:window-shutter",     # Tapparella
+    7: "mdi:garage",             # Serranda
+    8: "mdi:thermostat",         # Termostato
+    9: "mdi:door",               # Porta
+    10: "mdi:bell",              # Chime
+    11: "mdi:thermostat",        # Termostato
+}
+COMMAND_DEFAULT_ICON = "mdi:toggle-switch"
+# hass.data key: command types the switches were created with (reload on change)
+DATA_COMMAND_TYPES_AS_CONTROLS = "command_types_as_controls"
 
 # Trouble ID to description mapping (from labelTrouble.xml t0-t15)
 TROUBLE_ID_TO_DESCRIPTION = {
@@ -157,3 +221,21 @@ DOMOTIC_MODULE_FIRST_COMMAND_ID = 145  # Module 0 = commands 145-146, module 1 =
 DATA_COORDINATOR = "coordinator"
 DATA_UPDATE_LISTENER = "update_listener"
 DATA_CONFIG = "config"
+
+# Availability: on a failed poll or a malformed/truncated answer the last good
+# values are kept; entities become unavailable only when the panel has not
+# given a valid answer for this many seconds.
+CONF_UNAVAILABLE_AFTER = "unavailable_after"      # option (s)
+DEFAULT_UNAVAILABLE_AFTER = 60
+UNAVAILABLE_AFTER_MIN = 10
+UNAVAILABLE_AFTER_MAX = 3600
+# A <si> whose length differs from the last good one is treated as a corrupted
+# answer; a new length is accepted after this many consecutive answers
+# (e.g. after a firmware update).
+SI_LENGTH_CHANGE_CONFIRMATIONS = 3
+
+# Command switches: when enabled, a switch turns ON/OFF only when the panel
+# status reports the change (no optimistic state). Lets time-based covers
+# ("wait for relay confirmation") start timing when the panel output is active.
+CONF_CONFIRMED_COMMAND_STATE = "confirmed_command_state"  # option (bool)
+DEFAULT_CONFIRMED_COMMAND_STATE = False

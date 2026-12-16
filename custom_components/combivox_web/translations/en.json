@@ -31,12 +31,22 @@
         "data": {
           "code": "Master PIN Code",
           "scan_interval": "Status Poll Interval (seconds)",
-          "enable_custom_bypass": "Enable custom bypass"
+          "enable_custom_bypass": "Enable custom bypass",
+          "command_types_as_controls": "Command types shown as controls",
+          "clima_scan_interval": "Thermostat poll interval (seconds)",
+          "unavailable_after": "Unavailable after (seconds)",
+          "confirmed_command_state": "Command state confirmed by the panel",
+          "clima_separate_devices": "One device per thermostat"
         },
         "data_description": {
           "code": "Master PIN code for arm/disarm operations",
           "scan_interval": "Status polling interval in seconds (default: 5, recommended range: 3-20)",
-          "enable_custom_bypass": "Check this box to show the Custom Bypass configuration"
+          "enable_custom_bypass": "Check this box to show the Custom Bypass configuration",
+          "command_types_as_controls": "Command switches of these types appear as normal controls (dashboard, voice assistants). The others stay in the device configuration section. The type is the icon set on the panel for each command.",
+          "clima_scan_interval": "How often thermostat temperatures are read (10-600 s, default 30). Each poll reads all ambients plus the setpoint of one ambient in rotation.",
+          "unavailable_after": "On a failed or corrupted answer the last values are kept; entities become unavailable only when the panel gives no valid answer for this long (10-3600 s, default 60).",
+          "confirmed_command_state": "Command switches turn ON/OFF only when the panel status reports it, not as soon as the command is accepted. Use it with time-based covers (\"wait for relay confirmation\") so timing starts when the output is really active.",
+          "clima_separate_devices": "Each thermostat becomes its own device named after the ambient (linked to the panel), so its name is just the ambient and it can be assigned to a room. Off: thermostats are entities of the panel device (\"Combivox Alarm\" followed by the ambient name). Changing it reloads the integration."
         }
       },
       "modes": {
@@ -83,6 +93,21 @@
         "normal": "Normal",
         "immediate": "Immediate",
         "forced": "Forced"
+      }
+    },
+    "command_type": {
+      "options": {
+        "1": "Lights",
+        "2": "Gate",
+        "3": "Heating",
+        "4": "Air conditioner",
+        "5": "Sprinkler",
+        "6": "Shutter",
+        "7": "Rolling door",
+        "8": "Thermostat",
+        "9": "Door",
+        "10": "Chime",
+        "11": "Thermostat (2)"
       }
     }
   },
@@ -141,6 +166,9 @@
     "button": {
       "clear_alarm_memory": {
         "name": "Clear Alarm Memory"
+      },
+      "reload_configuration": {
+        "name": "Reload configuration"
       }
     },
     "alarm_control_panel": {
