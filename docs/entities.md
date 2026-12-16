@@ -111,6 +111,14 @@ System anomalies/trouble status.
 
 ## Diagnostic Buttons
 
+### `button.combivox_alarm_reload_configuration`
+
+Download again zones, areas, macros and commands (names included) from the panel, e.g. after changing the panel programming. If anything changed, the integration is reloaded so entities are added or renamed without restarting Home Assistant.
+
+**Icon:** `mdi:refresh`
+
+**Category:** CONFIG
+
 ### `button.combivox_alarm_clear_alarm_memory`
 Clears alarm memory from the panel.
 
@@ -214,3 +222,29 @@ Execute a macro/scenario on the panel.
 - `button.presto_notturno`
 
 > **Note:** Macros must have names configured in the panel to appear as buttons.
+
+---
+
+## Command Switches
+
+For each command programmed on the panel with a configured name (web interface page "Comandi"), the integration creates:
+
+### `switch.combivox_alarm_command_<command_id>`
+
+Turn a panel command (domotic output) on or off, as the web interface does.
+
+**Actions:**
+- Turn on → `execCmd.xml` with `val=7`
+- Turn off → `execCmd.xml` with `val=0`
+
+The command is accepted only when the panel answers `<bs>05</bs>`; otherwise an error is logged.
+
+**State:** read from the status at every poll. The offsets of the command states are taken from the panel's own JS files (`jscript.js`: `s17`/`s18`, `jscript4.js`: `outN`/`outRfN`), as the web interface does: outputs `1..outN` are a bitmap, outputs above `outN` (e.g. 433 MHz receivers) one byte each. While the panel is still executing a command (status byte `s3` = `05`) the previous state is kept, to avoid ON → OFF → ON flicker.
+
+**Icon:** from the command type set on the panel, as in the web interface (light, gate, heating, air conditioning, irrigation, shutter, roller door, thermostat, door, chime).
+
+**Category:** CONFIG, or none (primary control) for the command types selected in the option **Command types shown as controls**.
+
+> **Note:** An output with a duration programmed on the panel turns itself off when the duration expires; the switch follows it at the next poll.
+
+> **Note:** Command names are downloaded in requests of 4 ids, as the web interface does: larger requests make the panel send a corrupted HTTP response. Names are cached and kept if a later download fails.

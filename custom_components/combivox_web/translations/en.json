@@ -31,12 +31,14 @@
         "data": {
           "code": "Master PIN Code",
           "scan_interval": "Status Poll Interval (seconds)",
-          "enable_custom_bypass": "Enable custom bypass"
+          "enable_custom_bypass": "Enable custom bypass",
+          "command_types_as_controls": "Command types shown as controls"
         },
         "data_description": {
           "code": "Master PIN code for arm/disarm operations",
           "scan_interval": "Status polling interval in seconds (default: 5, recommended range: 3-20)",
-          "enable_custom_bypass": "Check this box to show the Custom Bypass configuration"
+          "enable_custom_bypass": "Check this box to show the Custom Bypass configuration",
+          "command_types_as_controls": "Command switches of these types appear as normal controls (dashboard, voice assistants). The others stay in the device configuration section. The type is the icon set on the panel for each command."
         }
       },
       "modes": {
@@ -83,6 +85,21 @@
         "normal": "Normal",
         "immediate": "Immediate",
         "forced": "Forced"
+      }
+    },
+    "command_type": {
+      "options": {
+        "1": "Lights",
+        "2": "Gate",
+        "3": "Heating",
+        "4": "Air conditioner",
+        "5": "Sprinkler",
+        "6": "Shutter",
+        "7": "Rolling door",
+        "8": "Thermostat",
+        "9": "Door",
+        "10": "Chime",
+        "11": "Thermostat (2)"
       }
     }
   },
@@ -141,6 +158,9 @@
     "button": {
       "clear_alarm_memory": {
         "name": "Clear Alarm Memory"
+      },
+      "reload_configuration": {
+        "name": "Reload configuration"
       }
     },
     "alarm_control_panel": {

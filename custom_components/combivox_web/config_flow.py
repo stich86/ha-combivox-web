@@ -38,6 +38,8 @@ from .const import (
     CONF_MACRO_NIGHT,
     CONF_MACRO_CUSTOM_BYPASS,
     CONF_MACRO_DISARM,
+    CONF_COMMAND_TYPES_AS_CONTROLS,
+    COMMAND_TYPE_TO_ICON,
     DEFAULT_SCAN_INTERVAL,
     ARM_MODE_NORMAL,
     ARM_MODE_IMMEDIATE,
@@ -124,6 +126,14 @@ class CombivoxOptionsFlowHandler(config_entries.OptionsFlow):
             vol.Required(CONF_CODE, default=current_code): str,
             vol.Optional(CONF_SCAN_INTERVAL, default=options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)): vol.All(vol.Coerce(int), vol.Range(min=1, max=300)),
             vol.Optional(CONF_ENABLE_CUSTOM_BYPASS, default=options.get(CONF_ENABLE_CUSTOM_BYPASS, False)): bool,
+            vol.Optional(
+                CONF_COMMAND_TYPES_AS_CONTROLS,
+                default=[str(t) for t in options.get(CONF_COMMAND_TYPES_AS_CONTROLS, []) or []],
+            ): SelectSelector(SelectSelectorConfig(
+                options=[str(t) for t in COMMAND_TYPE_TO_ICON],
+                multiple=True,
+                translation_key="command_type",
+            )),
         })
 
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
@@ -190,6 +200,7 @@ class CombivoxOptionsFlowHandler(config_entries.OptionsFlow):
                 CONF_MACRO_NIGHT: macro_name_to_id(user_input.get(CONF_MACRO_NIGHT, "")),
                 CONF_MACRO_CUSTOM_BYPASS: macro_custom_bypass,
                 CONF_MACRO_DISARM: macro_name_to_id(user_input.get(CONF_MACRO_DISARM, "")),
+                CONF_COMMAND_TYPES_AS_CONTROLS: to_int_list(self._general_data.get(CONF_COMMAND_TYPES_AS_CONTROLS, [])),
             }
             return self.async_create_entry(title="", data=result)
 

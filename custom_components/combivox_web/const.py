@@ -17,6 +17,9 @@ CONF_ARM_MODE_NIGHT = "arm_mode_night"
 CONF_ARM_MODE_CUSTOM_BYPASS = "arm_mode_custom_bypass"
 CONF_SCAN_INTERVAL = "scan_interval"
 CONF_ENABLE_CUSTOM_BYPASS = "enable_custom_bypass"
+# Command types (icon_type from labelComandi.xml) whose switches are shown as
+# primary controls (no entity category). Empty = all commands stay "config".
+CONF_COMMAND_TYPES_AS_CONTROLS = "command_types_as_controls"
 
 # Macro mapping configuration
 CONF_MACRO_AWAY = "macro_away"
@@ -95,6 +98,35 @@ NUMMEMPROG_URL = "/numMemProg.xml"
 LABELMEM_URL = "/labelMem.xml"
 NUMCOMANDIPROG_URL = "/numComandiProg.xml"
 LABELCOMANDI_URL = "/labelComandi.xml"
+# Max command ids per labelComandi.xml request (same as the panel web UI):
+# larger requests make the panel send a corrupted HTTP response
+COMMAND_LABELS_CHUNK = 4
+# Panel JS files that publish the <si> layout used by the web UI
+JSCRIPT_URL = "/jscript.js"      # sN offsets (s17/s18 = command states)
+JSCRIPT4_URL = "/jscript4.js"    # outN / outRfN (command counts)
+
+# execCmd.xml response: <bs>05</bs> = command accepted (any other value makes
+# the panel web UI show "COMANDO NON ESEGUITO!")
+EXECCMD_SUCCESS_BS = "05"
+
+# Command type after "~" in labelComandi.xml: only selects the icon in the
+# panel web UI (jscript4.js bCmds); it does not change the command behaviour.
+COMMAND_TYPE_TO_ICON = {
+    1: "mdi:lightbulb",          # Luci
+    2: "mdi:gate",               # Cancello
+    3: "mdi:radiator",           # Riscaldamento
+    4: "mdi:air-conditioner",    # Condizionatore
+    5: "mdi:sprinkler",          # Irrigatore
+    6: "mdi:window-shutter",     # Tapparella
+    7: "mdi:garage",             # Serranda
+    8: "mdi:thermostat",         # Termostato
+    9: "mdi:door",               # Porta
+    10: "mdi:bell",              # Chime
+    11: "mdi:thermostat",        # Termostato
+}
+COMMAND_DEFAULT_ICON = "mdi:toggle-switch"
+# hass.data key: command types the switches were created with (reload on change)
+DATA_COMMAND_TYPES_AS_CONTROLS = "command_types_as_controls"
 
 # Trouble ID to description mapping (from labelTrouble.xml t0-t15)
 TROUBLE_ID_TO_DESCRIPTION = {

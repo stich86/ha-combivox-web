@@ -31,12 +31,14 @@
         "data": {
           "code": "Codice PIN Master",
           "scan_interval": "Intervallo Polling Stato (secondi)",
-          "enable_custom_bypass": "Abilita Esclusione Personalizzata"
+          "enable_custom_bypass": "Abilita Esclusione Personalizzata",
+          "command_types_as_controls": "Tipi di comando come controlli principali"
         },
         "data_description": {
           "code": "Codice PIN master per operazioni di inserimento/disinserimento",
           "scan_interval": "Intervallo di polling stato in secondi (predefinito: 5, range consigliato: 3-20)",
-          "enable_custom_bypass": "Seleziona per mostrare la configurazione Esclusione Personalizzata"
+          "enable_custom_bypass": "Seleziona per mostrare la configurazione Esclusione Personalizzata",
+          "command_types_as_controls": "Gli switch dei comandi di questi tipi compaiono come controlli normali (dashboard, assistenti vocali). Gli altri restano nella sezione Configurazione del dispositivo. Il tipo è l'icona impostata in centrale per ogni comando."
         }
       },
       "modes": {
@@ -83,6 +85,21 @@
         "normal": "Normale",
         "immediate": "Immediato",
         "forced": "Forzato"
+      }
+    },
+    "command_type": {
+      "options": {
+        "1": "Luci",
+        "2": "Cancello",
+        "3": "Riscaldamento",
+        "4": "Condizionatore",
+        "5": "Irrigatore",
+        "6": "Tapparella",
+        "7": "Serranda",
+        "8": "Termostato",
+        "9": "Porta",
+        "10": "Chime",
+        "11": "Termostato (2)"
       }
     }
   },
@@ -141,6 +158,9 @@
     "button": {
       "clear_alarm_memory": {
         "name": "Cancella Memoria Allarmi"
+      },
+      "reload_configuration": {
+        "name": "Ricarica configurazione"
       }
     },
     "alarm_control_panel": {
