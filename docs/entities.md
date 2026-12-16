@@ -225,6 +225,34 @@ Execute a macro/scenario on the panel.
 
 ---
 
+## Thermostats
+
+For each ambient with a controllable thermostat (web interface page "Clima", `numAmbProg.xml` type bit 0), the integration creates:
+
+### `climate.combivox_alarm_<ambient_name>`
+
+**State:** the season mode set on the panel: `heat` (winter) or `cool` (summer). The thermostat cannot be switched off or changed season from the web interface, so this is the only mode offered.
+
+**Current temperature / target temperature:** from `reqClima.cgi` (half degrees). Target range 5–34 °C, step 0.5 °C, as in the web interface.
+
+**HVAC action:** `heating` / `cooling` when the thermostat output is active, otherwise `idle`.
+
+**Set temperature:** `execClima.xml` with the thermostat number and the setpoint in half degrees; accepted when the panel answers `<bs>0D</bs>`. The new setpoint is shown at once and read back from the panel after a few seconds.
+
+**Attributes:**
+- `program`: `manual`, `auto` or `off`
+- `season`: `winter` or `summer`
+- `thermostat`: thermostat number used for commands
+- `ambient_id`, `state_code`: raw values from the panel
+
+**Polling:** separate from the alarm status, every **Thermostat poll interval** seconds (default 30): each read gets the temperature of all ambients and the setpoint of one ambient in rotation.
+
+**Device:** the panel device, or one device per ambient (named after it) with the option **One device per thermostat**.
+
+> **Note:** Only tested on an Amica 64 LTE + AmicaWeb Plus with heating; the summer flag is decoded as the web interface does but has not been verified on a real panel yet.
+
+---
+
 ## Command Switches
 
 For each command programmed on the panel with a configured name (web interface page "Comandi"), the integration creates:

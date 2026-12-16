@@ -23,6 +23,7 @@ Home Assistant integration for Combivox alarm panels (Amica/Elisa series) via Am
 - **Alarm Control Panel**: Arm Away/Home/Night, Custom Bypass (optional) and Disarm with configurable arm modes
 - **Zone Bypass Buttons**: Toggle zone inclusion/exclusion
 - **Macro/Scenario Buttons**: Execute panel macros and scenarios
+- **Thermostats**: One climate entity per thermostat ambient (temperature, setpoint, heating/cooling activity)
 - **Command Switches**: Turn the panel's programmed commands (domotic outputs, e.g. lights, shutters, gates) on and off, with their state read from the panel
 - **System Sensors**: Device model, alarm state, GSM status (signal, operator), anomalies
 - **Label Caching**: Saves zone/area/macro names to JSON file for fast loading
@@ -86,6 +87,8 @@ After initial setup, click **Configure** on the integration to access advanced o
 #### Basic Settings
 - **Scan Interval**: Polling interval in seconds (1-300, default: 5)
 - **Code**: Master Code used to authenticate and arm\disarm areas and macros
+- **Thermostat poll interval**: seconds between thermostat reads (10-600, default: 30)
+- **One device per thermostat**: each thermostat becomes its own device named after the ambient, linked to the panel, so it can be assigned to its room (default: off, thermostats are entities of the panel device). Changing it reloads the integration.
 - **Command types shown as controls**: command types (as set on the panel: lights, shutters, gates, ...) whose switches are shown as primary controls instead of configuration entities (default: none). Changing it reloads the integration.
 
 > **⚠️ Important Note about Alarm Control Panel PIN Code:**
