@@ -173,6 +173,7 @@ class CombivoxXMLParser:
         max_aree: int = 8,
         zone_ids: List[int] = None,
         device_variant: Optional[str] = None,
+        command_layout: Optional[Dict[str, int]] = None,
     ) -> Dict[str, Any]:
         """
         Parse the status XML and extract:
@@ -192,6 +193,10 @@ class CombivoxXMLParser:
             max_aree: Maximum number of areas (detected from labelAree.xml)
             zone_ids: List of active zone IDs (from numZoneProg.xml), if None uses zones_config
             device_variant: Device variant identified from jscript9.js
+            command_layout: Command state offsets read from the panel's own
+                jscript.js / jscript4.js (see parse_command_layout). When
+                given, command states are read from it; otherwise the legacy
+                fixed offsets from the end of <si> are used.
 
         Returns:
             Dict with:
@@ -468,7 +473,13 @@ class CombivoxXMLParser:
             # Structure: 520 chars (260 bytes) from end, then 10 bytes (20 hex chars) of command states
             # Each byte represents 8 commands (1 bit per command), max 80 commands with 10 bytes
             command_states = {}
-            if len(si) >= 520:  # Need at least 520 characters
+            command_busy = False
+            if command_layout:
+                command_states = CombivoxXMLParser.parse_command_states(si, command_layout)
+                s3 = command_layout.get("s3")
+                if s3 is not None and len(si) >= s3 + 2:
+                    command_busy = si[s3:s3 + 2] == "05"
+            elif len(si) >= 520:  # Need at least 520 characters
                 try:
                     # Get the 10 bytes of command states (20 hex characters)
                     # They start 520 chars from end, so from position len(si)-520
@@ -516,7 +527,9 @@ class CombivoxXMLParser:
             # Byte 0 = Channel A, Byte 1 = Channel B
             # Each channel: 00 = OFF, 07 = ON
             # Each module generates 2 commands (e.g., module 0 = commands 81-82)
-            if len(si) >= 484:  # Need at least 484 characters
+            if command_layout:
+                pass  # Already parsed above from the panel's own layout
+            elif len(si) >= 484:  # Need at least 484 characters
                 try:
                     # Get the 64 bytes (128 hex characters) of domotic module states
                     # They start 484 chars from end, so from position len(si)-484
@@ -589,12 +602,221 @@ class CombivoxXMLParser:
                 "zones": zones,
                 "alarm_state": alarm_state,
                 "alarm_hex": alarm_hex,
-                "command_states": command_states
+                "command_states": command_states,
+                "command_busy": command_busy,
             }
 
         except Exception as e:
             _LOGGER.error("Error parsing status.xml: %s", e)
             return {}
+
+    @staticmethod
+    def parse_command_layout(jscript: str, jscript4: str) -> Optional[Dict[str, int]]:
+        """
+        Read the command state layout from the panel's own JavaScript files.
+
+        The panel web UI (jscript4.js, "Comandi" page) reads command states
+        from <si> using variables published by the panel itself:
+        - jscript.js:  s17 / s18 = hex offsets from the start of <si>
+          (s17 = start of the bitmap of commands 1..outN, s18 = start of
+          one byte per command outN+1..outN+outRfN)
+        - jscript4.js: outN (bitmap commands), outRfN (byte commands)
+
+        Example (Amica 64 LTE + Amicaweb PLUS, fw 6.9 / 3.9):
+        s17=826, s18=862, outN=144, outRfN=64.
+
+        Returns:
+            {"s17", "s18", "out_n", "out_rf_n"[, "s3"]} or None if not found/invalid.
+        """
+        import re
+
+        try:
+            s_vars = {
+                int(num): int(val)
+                for num, val in re.findall(r'\bs(\d+)\s*=\s*(\d+)\s*;', jscript or "")
+            }
+            s17 = s_vars.get(17)
+            s18 = s_vars.get(18)
+            out_n_match = re.search(r'\boutN\s*=\s*(\d+)', jscript4 or "")
+            out_rf_match = re.search(r'\boutRfN\s*=\s*(\d+)', jscript4 or "")
+
+            if s17 is None or s18 is None or not out_n_match or not out_rf_match:
+                _LOGGER.debug("Command layout not found (s17=%s, s18=%s, outN=%s, outRfN=%s)",
+                              s17, s18, bool(out_n_match), bool(out_rf_match))
+                return None
+
+            layout = {
+                "s17": s17,
+                "s18": s18,
+                "out_n": int(out_n_match.group(1)),
+                "out_rf_n": int(out_rf_match.group(1)),
+            }
+            # s3 = "command in progress" byte (the web UI writes 05 there
+            # after execCmd and waits until the panel clears it)
+            if 3 in s_vars:
+                layout["s3"] = s_vars[3]
+
+            # Sanity check: the bitmap must hold outN bits between s17 and s18
+            bitmap_bytes = (s18 - s17) // 2
+            if s18 <= s17 or (s18 - s17) % 2 or bitmap_bytes * 8 < layout["out_n"]:
+                _LOGGER.warning("Inconsistent command layout, ignoring it: %s", layout)
+                return None
+
+            _LOGGER.debug("Command layout from panel: %s", layout)
+            return layout
+
+        except (ValueError, TypeError) as e:
+            _LOGGER.warning("Failed to parse command layout: %s", e)
+            return None
+
+    @staticmethod
+    def parse_command_states(si: str, layout: Dict[str, int]) -> Dict[int, bool]:
+        """
+        Parse command states from <si> with the layout published by the panel.
+
+        Same logic as the panel web UI (jscript4.js CheckCommandState):
+        - command_id <= outN: bit (id-1)%8 of byte (id-1)//8 starting at s17
+        - command_id >  outN: one byte per command starting at s18,
+          index id-outN-1; 0 = OFF, 1..7 = ON (intermediate values are
+          dimmer levels, 7 = fully on)
+
+        Returns:
+            {command_id: is_on} for every command present in <si>.
+        """
+        command_states: Dict[int, bool] = {}
+        s17 = layout["s17"]
+        s18 = layout["s18"]
+        out_n = layout["out_n"]
+        out_rf_n = layout["out_rf_n"]
+
+        try:
+            for byte_idx in range((out_n + 7) // 8):
+                pos = s17 + byte_idx * 2
+                if pos + 2 > len(si):
+                    break
+                byte_val = int(si[pos:pos + 2], 16)
+                for bit_idx in range(8):
+                    command_id = byte_idx * 8 + bit_idx + 1
+                    if command_id > out_n:
+                        break
+                    command_states[command_id] = bool((byte_val >> bit_idx) & 1)
+
+            for idx in range(out_rf_n):
+                pos = s18 + idx * 2
+                if pos + 2 > len(si):
+                    break
+                command_states[out_n + 1 + idx] = int(si[pos:pos + 2], 16) > 0
+
+        except ValueError as e:
+            _LOGGER.warning("Failed to parse command states with panel layout: %s", e)
+
+        _LOGGER.debug("Active commands (panel layout): %s",
+                      [cid for cid, on in command_states.items() if on])
+        return command_states
+
+    @staticmethod
+    def parse_ambient_ids(xml_content: str) -> List[Dict[str, int]]:
+        """
+        Parse numAmbProg.xml: pairs of tags c(2n) = ambient id, c(2n+1) = type flags.
+
+        Example: <c0>0</c0><c1>5</c1><c2>1</c2><c3>5</c3> -> ambients 0 and 1, type 5.
+        Type bit0 = the thermostat can be controlled (jscript43.js).
+
+        Returns:
+            [{"ambient_id": 0, "ambient_type": 5}, ...]
+        """
+        try:
+            root = ET.fromstring(xml_content)
+            values = []
+            for i in range(200):
+                tag = root.find(f'c{i}')
+                if tag is None or tag.text is None:
+                    break
+                values.append(int(tag.text.strip()))
+            return [
+                {"ambient_id": values[i], "ambient_type": values[i + 1]}
+                for i in range(0, len(values) - 1, 2)
+            ]
+        except (ET.ParseError, ValueError) as e:
+            _LOGGER.warning("Failed to parse numAmbProg.xml: %s", e)
+            return []
+
+    @staticmethod
+    def parse_ambient_labels(xml_content: str) -> List[Optional[str]]:
+        """
+        Parse labelAmbienti.xml: <response>HEX|HEX|...|</response>, one hex
+        name per requested id, in request order (no "~type" suffix).
+
+        Returns:
+            Names in order; None for an empty/undecodable entry.
+        """
+        try:
+            root = ET.fromstring(xml_content)
+            content = (root.text or "").strip()
+        except ET.ParseError as e:
+            _LOGGER.warning("Failed to parse labelAmbienti.xml: %s", e)
+            return []
+        names: List[Optional[str]] = []
+        parts = content.split('|')
+        if parts and parts[-1] == "":
+            parts = parts[:-1]  # trailing separator
+        for part in parts:
+            try:
+                name = bytes.fromhex(part.strip()).decode('utf-8', errors='replace').strip()
+            except ValueError:
+                name = ""
+            names.append(name or None)
+        return names
+
+    @staticmethod
+    def parse_clima_list(text: str) -> Optional[Dict[int, Dict[str, int]]]:
+        """
+        Parse reqClima.cgi?id=43&req=255: "T|F;T|F;..." one pair per ambient,
+        indexed by ambient id (T = temperature in half degrees, F = state flags).
+
+        Example: "39|1;43|1;43|1;41|1;43|65;47|1;57|1;50|1;"
+
+        Returns:
+            {ambient_id: {"temp": T, "flags": F}} or None if the text is not a list.
+        """
+        if text is None:
+            return None
+        result: Dict[int, Dict[str, int]] = {}
+        entries = [e for e in text.strip().split(';') if e.strip()]
+        for idx, entry in enumerate(entries):
+            parts = entry.split('|')
+            if len(parts) != 2:
+                continue
+            try:
+                result[idx] = {"temp": int(parts[0]), "flags": int(parts[1])}
+            except ValueError:
+                continue
+        return result or None
+
+    @staticmethod
+    def parse_clima_detail(text: str) -> Optional[Dict[str, int]]:
+        """
+        Parse reqClima.cgi?id=45&req=N: "Tamb|Tset|State|nTerm".
+
+        Example (MATRIMONIALE): "41|31|1|4" -> 20.5 C, setpoint 15.5 C,
+        manual, thermostat 4 (the nCmd for execClima.xml).
+        The web UI treats Tamb/Tset = 255 or nTerm = 0 as "not available".
+
+        Returns:
+            {"temp", "setpoint", "flags", "thermostat"} or None.
+        """
+        if not text:
+            return None
+        parts = text.strip().split('|')
+        if len(parts) != 4:
+            return None
+        try:
+            temp, setpoint, flags, thermostat = (int(p) for p in parts)
+        except ValueError:
+            return None
+        if temp == 255 or setpoint == 255 or thermostat == 0:
+            return None
+        return {"temp": temp, "setpoint": setpoint, "flags": flags, "thermostat": thermostat}
 
     @staticmethod
     def parse_zone_labels(xml_content: str, zone_ids: List[int]) -> List[Dict[str, Any]]:
@@ -826,14 +1048,17 @@ class CombivoxXMLParser:
 
         The XML response has a <response> tag with pipe-separated hex-encoded commands.
         Format: <response>HEX_NAME1~type1|HEX_NAME2~type2|HEX_NAME3~type3|...</response>
-        Type can be: 2 (impulsivo/button) or 6 (bistabile/switch)
+        The type is the icon shown by the panel web UI (jscript4.js bCmds:
+        1 Luci, 2 Cancello, 3 Riscaldamento, 4 Condizionatore, 5 Irrigatore,
+        6 Tapparella, 7 Serranda, 8/11 Termostato, 9 Porta, 10 Chime); it does
+        not change how the command works. Returned as "icon_type".
 
         Args:
             xml_content: XML content from command labels request
             command_ids: List of command IDs (in order)
 
         Returns:
-            List of dict: [{"command_id": 1, "command_name": "Luci Sala", "command_type": "button"}, ...]
+            List of dict: [{"command_id": 1, "command_name": "Luci Sala", "command_type": "switch", "icon_type": 1}, ...]
         """
         try:
             root = ET.fromstring(xml_content)
@@ -874,7 +1099,8 @@ class CombivoxXMLParser:
 
                 try:
                     # Decode hex to string
-                    name = bytes.fromhex(hex_name).decode('utf-8')
+                    # errors="replace": a single non-UTF-8 byte must not drop the label
+                    name = bytes.fromhex(hex_name).decode('utf-8', errors='replace').strip()
 
                     # All commands are switches (the type after tilde is only for web UI display)
                     command_type = "switch"
@@ -882,7 +1108,8 @@ class CombivoxXMLParser:
                     commands.append({
                         "command_id": command_id,
                         "command_name": name,
-                        "command_type": command_type
+                        "command_type": command_type,
+                        "icon_type": int(type_str) if type_str.strip().isdigit() else None,
                     })
 
                     _LOGGER.debug("Parsed command %d: %s (type: %s)", command_id, name, command_type)

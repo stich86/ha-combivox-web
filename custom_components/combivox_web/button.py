@@ -83,6 +83,14 @@ async def async_setup_entry(
         device_info
     ))
 
+    # Add reload configuration button (re-reads zones/macros/commands from the panel)
+    entities.append(CombivoxReloadConfigButton(
+        coordinator,
+        client,
+        device_info,
+        entry.entry_id
+    ))
+
     _LOGGER.info("Adding %d total buttons", len(entities))
 
     async_add_entities(entities, update_before_add=True)
@@ -261,3 +269,47 @@ class CombivoxClearAlarmMemoryButton(CoordinatorEntity, ButtonEntity):
         else:
             _LOGGER.error("Failed to clear alarm memory")
 
+
+class CombivoxReloadConfigButton(CoordinatorEntity, ButtonEntity):
+    """Button to re-read zones, areas, macros and commands from the panel.
+
+    The configuration is otherwise downloaded only when the integration
+    starts. If anything changed on the panel (new/removed zones, macros or
+    commands), the config entry is reloaded so entities are recreated.
+    """
+
+    def __init__(
+        self,
+        coordinator: CombivoxDataUpdateCoordinator,
+        client: CombivoxWebClient,
+        device_info: Dict[str, Any],
+        entry_id: str
+    ):
+        """Initialize the reload configuration button."""
+        super().__init__(coordinator)
+        self.coordinator = coordinator
+        self.client = client
+        self._entry_id = entry_id
+
+        self._attr_unique_id = "combivox_reload_configuration"
+        self._attr_has_entity_name = True
+        self._attr_device_info = device_info
+        self._attr_entity_category = EntityCategory.CONFIG
+        self._attr_icon = "mdi:refresh"
+        self._attr_translation_key = "reload_configuration"
+
+    @property
+    def available(self) -> bool:
+        """Return if entity is available."""
+        return not self.coordinator._panel_unavailable
+
+    async def async_press(self, **kwargs: Any) -> None:
+        """Press the button - reload configuration from the panel."""
+        _LOGGER.info("Reloading configuration from panel (button)")
+
+        changed = await self.client.reload_configuration()
+        if changed:
+            _LOGGER.info("Panel configuration changed - reloading integration to update entities")
+            self.hass.config_entries.async_schedule_reload(self._entry_id)
+        else:
+            _LOGGER.info("Panel configuration unchanged (or not readable) - nothing to reload")
