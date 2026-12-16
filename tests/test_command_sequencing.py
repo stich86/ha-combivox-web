@@ -95,6 +95,19 @@ class ClientSequencingTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(order, ["send 173", "status", "send 174", "status"])
 
     @fast
+    async def test_on_sent_called_before_wait(self):
+        order = []
+        client = self.client(None)
+
+        async def status():
+            order.append("status")
+            return {"command_busy": False}
+        client.get_status = status
+        client._send_command = AsyncMock(return_value=True)
+        await client.execute_command(173, False, on_sent=lambda: order.append("sent"))
+        self.assertEqual(order, ["sent", "status"])
+
+    @fast
     async def test_gives_up_when_always_busy(self):
         client = self.client(None)
         client.get_status = AsyncMock(return_value={"command_busy": True})
@@ -121,6 +134,11 @@ class ClientSequencingTests(unittest.IsolatedAsyncioTestCase):
 
 
 class SwitchOffTests(unittest.IsolatedAsyncioTestCase):
+    def assert_sent(self, client, values):
+        self.assertEqual([c.kwargs["activate"] for c in client.execute_command.await_args_list],
+                         values)
+        for c in client.execute_command.await_args_list:
+            self.assertEqual(c.args, (173,))
     def switch(self, states, busy=False):
         coordinator = types.SimpleNamespace(
             data={"command_states": states, "command_busy": busy},
@@ -140,12 +158,12 @@ class SwitchOffTests(unittest.IsolatedAsyncioTestCase):
     async def test_off_sent_when_panel_reports_on(self):
         sw, client = self.switch({173: True})
         await sw.async_turn_off()
-        client.execute_command.assert_awaited_once_with(173, activate=False)
+        self.assert_sent(client, [False])
 
     async def test_off_sent_while_panel_busy(self):
         sw, client = self.switch({}, busy=True)
         await sw.async_turn_off()
-        client.execute_command.assert_awaited_once_with(173, activate=False)
+        self.assert_sent(client, [False])
 
     async def test_off_sent_right_after_on(self):
         # ON just sent: the status may not show it yet, so OFF (stop) must go
@@ -166,7 +184,7 @@ class SwitchOffTests(unittest.IsolatedAsyncioTestCase):
         sw, client = self.switch({173: True})
         gate = asyncio.Event()
 
-        async def slow(command_id, activate):
+        async def slow(command_id, activate, on_sent=None):
             await gate.wait()
             return True
         client.execute_command = AsyncMock(side_effect=slow)
@@ -175,14 +193,14 @@ class SwitchOffTests(unittest.IsolatedAsyncioTestCase):
         await sw.async_turn_off()
         gate.set()
         await first
-        client.execute_command.assert_awaited_once_with(173, activate=False)
+        self.assert_sent(client, [False])
         self.assertEqual(sw._inflight, [])
 
     async def test_on_after_queued_off_is_sent(self):
         sw, client = self.switch({173: True})
         gate = asyncio.Event()
 
-        async def slow(command_id, activate):
+        async def slow(command_id, activate, on_sent=None):
             await gate.wait()
             return True
         client.execute_command = AsyncMock(side_effect=slow)
@@ -195,11 +213,45 @@ class SwitchOffTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual([c.kwargs["activate"] for c in client.execute_command.await_args_list],
                          [False, True])
 
+    async def test_off_shown_when_panel_accepts(self):
+        sw, client = self.switch({173: True})
+        sw._attr_is_on = True
+        seen = []
+
+        async def accept(command_id, activate, on_sent=None):
+            on_sent()
+            seen.append(sw._attr_is_on)  # before the queue wait ends
+            return True
+        client.execute_command = AsyncMock(side_effect=accept)
+        await sw.async_turn_off()
+        self.assertEqual(seen, [False])
+
+    async def test_stale_on_ignored_after_accepted_off(self):
+        sw, client = self.switch({173: True})
+        sw._attr_is_on = True
+
+        async def accept(command_id, activate, on_sent=None):
+            on_sent()
+            return True
+        client.execute_command = AsyncMock(side_effect=accept)
+        await sw.async_turn_off()
+        sw._handle_coordinator_update()  # panel status still says ON
+        self.assertFalse(sw._attr_is_on)
+        sw._off_accepted -= switch_module.OFF_HOLD + 1
+        sw._handle_coordinator_update()
+        self.assertTrue(sw._attr_is_on)
+
+    async def test_on_clears_off_hold(self):
+        sw, client = self.switch({173: True})
+        sw._off_accepted = switch_module.time.monotonic()
+        await sw.async_turn_on()
+        self.assertIsNone(sw._off_accepted)
+
     async def test_off_sent_without_panel_data(self):
         sw, client = self.switch({})
         sw.coordinator.data = None
         await sw.async_turn_off()
-        client.execute_command.assert_awaited_once_with(173, activate=False)
+        self.assert_sent(client, [False])
 
 
 if __name__ == '__main__':

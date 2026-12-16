@@ -4,7 +4,7 @@ import asyncio
 import json
 import logging
 import os
-from typing import Dict, List, Optional, Any
+from typing import Any, Callable, Dict, List, Optional
 
 import aiohttp
 
@@ -1586,17 +1586,21 @@ class CombivoxWebClient:
             _LOGGER.error("Execute macro error: %s", e)
             return False
 
-    async def execute_command(self, command_id: int, activate: bool = True) -> bool:
+    async def execute_command(self, command_id: int, activate: bool = True,
+                              on_sent: Optional[Callable[[], None]] = None) -> bool:
         """
         Execute a command, one at a time.
 
         Commands are queued: each one is sent only after the panel has finished
         the previous one (status byte s3 no longer 05, as the panel web UI
-        waits). See _send_command for the request itself.
+        waits). on_sent, if given, is called as soon as the panel accepts the
+        command, before that wait. See _send_command for the request itself.
         """
         async with self._command_lock:
             success = await self._send_command(command_id, activate)
             if success:
+                if on_sent is not None:
+                    on_sent()
                 await self._wait_command_done(command_id)
             return success
 

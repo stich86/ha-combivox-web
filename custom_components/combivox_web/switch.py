@@ -34,6 +34,12 @@ CONFIRM_REFRESH_DELAYS = (1, 2, 3, 5)
 # the panel status yet: OFF is then always sent
 RECENT_COMMAND_WINDOW = 15
 
+# After the panel accepts an OFF the switch shows OFF at once (a cover waits
+# only a few seconds for the relay echo, while the panel can stay busy ~5 s
+# before its status shows it); an ON still read from the panel in the next
+# OFF_HOLD seconds is ignored
+OFF_HOLD = 10
+
 
 async def async_setup_entry(
     hass: HomeAssistant,
@@ -108,6 +114,8 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
         self._last_command: Optional[float] = None
         # Commands for this switch queued or in progress (True = ON, False = OFF)
         self._inflight: list = []
+        # Monotonic time the panel accepted the last OFF sent from HA
+        self._off_accepted: Optional[float] = None
 
         # Create unique ID based on command ID
         self._attr_unique_id = f"combivox_switch_{command_id}"
@@ -139,7 +147,12 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
                 return
             command_states = self.coordinator.data.get("command_states", {})
             # Get state for this command (False if not in dict = command is off)
-            self._attr_is_on = command_states.get(self.command_id, False)
+            is_on = command_states.get(self.command_id, False)
+            if (is_on and self._off_accepted is not None
+                    and time.monotonic() - self._off_accepted < OFF_HOLD):
+                # Status read before the accepted OFF shows: keep OFF
+                return
+            self._attr_is_on = is_on
 
         self.async_write_ha_state()
 
@@ -166,6 +179,7 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
             return
         _LOGGER.info("Turning on command switch %d (%s)", self.command_id, self.command_name)
         self._last_command = time.monotonic()
+        self._off_accepted = None
 
         success = await self._execute(True)
         if success and self.coordinator.confirmed_command_state:
@@ -184,9 +198,19 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
         """Send the command through the client queue, tracking it while queued."""
         self._inflight.append(activate)
         try:
-            return await self.client.execute_command(self.command_id, activate=activate)
+            if activate:
+                return await self.client.execute_command(self.command_id, activate=True)
+            return await self.client.execute_command(self.command_id, activate=False,
+                                                     on_sent=self._off_sent)
         finally:
             self._inflight.remove(activate)
+
+    @callback
+    def _off_sent(self) -> None:
+        """Panel accepted the OFF: show it now, before the panel status does."""
+        self._off_accepted = time.monotonic()
+        self._attr_is_on = False
+        self.async_write_ha_state()
 
     def _panel_reports_off(self) -> bool:
         """True if the panel status says this output is OFF and nothing is pending.
@@ -227,13 +251,11 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
         self._last_command = time.monotonic()
 
         success = await self._execute(False)
-        if success and self.coordinator.confirmed_command_state:
-            _LOGGER.info("Command switch %d (%s) accepted - waiting for panel confirmation",
+        if success:
+            # Already shown OFF by _off_sent when the panel accepted it
+            _LOGGER.info("Command switch %d (%s) turned off (panel done)",
                          self.command_id, self.command_name)
-            self._schedule_confirm_refreshes()
-        elif success:
-            self._attr_is_on = False
-            _LOGGER.info("Command switch %d (%s) turned off successfully", self.command_id, self.command_name)
-            self.async_write_ha_state()
+            if self.coordinator.confirmed_command_state:
+                self._schedule_confirm_refreshes()
         else:
             _LOGGER.error("Failed to turn off command switch %d (%s)", self.command_id, self.command_name)
