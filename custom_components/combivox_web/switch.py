@@ -1,7 +1,7 @@
 """Switches for Combivox Amica Web integration."""
 
 import logging
-from typing import Any, Dict
+from typing import Any, Dict, Optional
 
 from homeassistant.components.switch import SwitchEntity
 from homeassistant.config_entries import ConfigEntry
@@ -11,7 +11,15 @@ from homeassistant.helpers.entity_platform import AddEntitiesCallback
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .base import CombivoxWebClient
-from .const import DOMAIN, DATA_COORDINATOR, DATA_CONFIG
+from .const import (
+    DOMAIN,
+    DATA_COORDINATOR,
+    DATA_CONFIG,
+    COMMAND_TYPE_TO_ICON,
+    COMMAND_DEFAULT_ICON,
+    CONF_COMMAND_TYPES_AS_CONTROLS,
+    DATA_COMMAND_TYPES_AS_CONTROLS,
+)
 from .coordinator import CombivoxDataUpdateCoordinator
 
 _LOGGER = logging.getLogger(__name__)
@@ -35,6 +43,10 @@ async def async_setup_entry(
     # Get commands configuration
     commands_config = client.get_commands_config()
 
+    # Command types shown as primary controls (option); others stay "config"
+    types_as_controls = set(entry.options.get(CONF_COMMAND_TYPES_AS_CONTROLS, []) or [])
+    hass.data[DOMAIN][entry.entry_id][DATA_COMMAND_TYPES_AS_CONTROLS] = types_as_controls
+
     entities = []
 
     # Create a switch for each command (all commands are switches)
@@ -50,7 +62,9 @@ async def async_setup_entry(
                     client,
                     device_info,
                     command_id,
-                    command_name
+                    command_name,
+                    command.get("icon_type"),
+                    command.get("icon_type") in types_as_controls
                 ))
 
     _LOGGER.info("Adding %d command switches", len(entities))
@@ -66,7 +80,9 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
         client: CombivoxWebClient,
         device_info: Dict[str, Any],
         command_id: int,
-        command_name: str
+        command_name: str,
+        icon_type: Optional[int] = None,
+        as_control: bool = False
     ):
         """Initialize the command switch."""
         super().__init__(coordinator)
@@ -84,10 +100,12 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
         self._attr_name = command_name
         self._attr_has_entity_name = True
         self._attr_device_info = device_info
-        self._attr_entity_category = EntityCategory.CONFIG
+        # Primary control (no category) only for the command types chosen in
+        # the options; default: configuration entity, as before
+        self._attr_entity_category = None if as_control else EntityCategory.CONFIG
 
-        # Set icon for switch
-        self._attr_icon = "mdi:toggle-switch"
+        # Icon from the command type configured on the panel (same as web UI)
+        self._attr_icon = COMMAND_TYPE_TO_ICON.get(icon_type, COMMAND_DEFAULT_ICON)
 
     async def async_added_to_hass(self) -> None:
         """When entity is added to hass."""
@@ -100,6 +118,11 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
         """Handle updated data from the coordinator."""
         # Update switch state from coordinator data
         if self.coordinator.data:
+            # While the panel is still executing a command (byte s3 = 05) the
+            # state table is not updated yet: keep the current (optimistic)
+            # state, as the panel web UI does, to avoid ON -> OFF -> ON flicker.
+            if self.coordinator.data.get("command_busy"):
+                return
             command_states = self.coordinator.data.get("command_states", {})
             # Get state for this command (False if not in dict = command is off)
             self._attr_is_on = command_states.get(self.command_id, False)

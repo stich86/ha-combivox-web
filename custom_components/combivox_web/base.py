@@ -25,6 +25,16 @@ from .const import (
     LABELMEM_URL,
     NUMCOMANDIPROG_URL,
     LABELCOMANDI_URL,
+    JSCRIPT_URL,
+    JSCRIPT4_URL,
+    EXECCMD_SUCCESS_BS,
+    COMMAND_LABELS_CHUNK,
+    NUMAMBPROG_URL,
+    LABELAMBIENTI_URL,
+    REQCLIMA_URL,
+    EXECCLIMA_URL,
+    EXECCLIMA_SUCCESS_BS,
+    AMBIENT_LABELS_CHUNK,
     CONF_IP_ADDRESS,
     CONF_PORT,
     CONF_CODE,
@@ -79,6 +89,8 @@ class CombivoxWebClient:
         self._area_name_map: Dict[int, str] = {}  # Cache for area_id -> area_name lookup
         self._macros_config: List[Dict[str, Any]] = []
         self._commands_config: List[Dict[str, Any]] = []
+        self._command_layout: Optional[Dict[str, int]] = None  # s17/s18/outN/outRfN from panel JS
+        self._ambients_config: List[Dict[str, Any]] = []  # thermostat ambients (id, type, name)
         self._zone_ids: List[int] = []  # Active zone IDs from numZoneProg.xml
         self._device_info: Optional[Dict[str, Any]] = None
 
@@ -144,8 +156,9 @@ class CombivoxWebClient:
         prev_macros_count = len(self._macros_config) if self._macros_config else 0
         prev_commands_count = len(self._commands_config) if self._commands_config else 0
         prev_zone_ids = set(self._zone_ids) if self._zone_ids else set()
-        prev_macro_ids = set(m.get("id") for m in self._macros_config) if self._macros_config else set()
-        prev_command_ids = set(c.get("id") for c in self._commands_config) if self._commands_config else set()
+        prev_macro_ids = set(m.get("macro_id") for m in self._macros_config) if self._macros_config else set()
+        prev_command_ids = set(c.get("command_id") for c in self._commands_config) if self._commands_config else set()
+        prev_ambient_ids = set(a.get("ambient_id") for a in self._ambients_config) if self._ambients_config else set()
 
         # Re-download configuration using existing session (don't reauthenticate)
         try:
@@ -176,6 +189,15 @@ class CombivoxWebClient:
             else:
                 _LOGGER.warning("Failed to download commands config during reload")
 
+            # Command state layout published by the panel (keeps cached one on failure)
+            command_layout = await self._download_command_layout()
+            if command_layout:
+                self._command_layout = command_layout
+
+            ambients_config = await self._download_ambients_config()
+            if ambients_config is not None:
+                self._ambients_config = ambients_config
+
             # Save to file
             if self._config_file_path:
                 await self._save_config_to_file()
@@ -185,8 +207,9 @@ class CombivoxWebClient:
             new_macros_count = len(self._macros_config) if self._macros_config else 0
             new_commands_count = len(self._commands_config) if self._commands_config else 0
             new_zone_ids = set(self._zone_ids) if self._zone_ids else set()
-            new_macro_ids = set(m.get("id") for m in self._macros_config) if self._macros_config else set()
-            new_command_ids = set(c.get("id") for c in self._commands_config) if self._commands_config else set()
+            new_macro_ids = set(m.get("macro_id") for m in self._macros_config) if self._macros_config else set()
+            new_command_ids = set(c.get("command_id") for c in self._commands_config) if self._commands_config else set()
+            new_ambient_ids = set(a.get("ambient_id") for a in self._ambients_config) if self._ambients_config else set()
 
             # Check for changes
             zones_changed = (prev_zones_count != new_zones_count or
@@ -196,7 +219,9 @@ class CombivoxWebClient:
             commands_changed = (prev_commands_count != new_commands_count or
                                prev_command_ids != new_command_ids)
 
-            if zones_changed or macros_changed or commands_changed:
+            ambients_changed = prev_ambient_ids != new_ambient_ids
+
+            if zones_changed or macros_changed or commands_changed or ambients_changed:
                 _LOGGER.info("Configuration changed - zones: %d→%d, macros: %d→%d, commands: %d→%d",
                            prev_zones_count, new_zones_count,
                            prev_macros_count, new_macros_count,
@@ -262,8 +287,19 @@ class CombivoxWebClient:
             self._commands_config = commands_config
             _LOGGER.info("Loaded %d commands", len(self._commands_config))
 
+        # Download command state layout (s17/s18/outN/outRfN) from the panel JS
+        command_layout = await self._download_command_layout()
+        if command_layout:
+            self._command_layout = command_layout
+
+        # Thermostat ambients (keeps cached ones on failure)
+        ambients_config = await self._download_ambients_config()
+        if ambients_config is not None:
+            self._ambients_config = ambients_config
+
         # Save to file if path provided
-        if self._config_file_path and (prog_state or macros_config or commands_config):
+        if self._config_file_path and (prog_state or macros_config or commands_config or command_layout
+                                       or ambients_config):
             await self._save_config_to_file()
 
         return True
@@ -405,13 +441,23 @@ class CombivoxWebClient:
             url = f"{self.base_url}{NUMMACRO_URL}"
             _LOGGER.debug("Downloading numMacro.xml: URL=%s", url)
 
-            async with session.get(url, headers=headers, timeout=self.timeout) as response:
-                if response.status != 200:
-                    _LOGGER.error("Failed to download numMacro.xml: status %d", response.status)
-                    return None
+            # Retry also on transport errors (corrupted HTTP status line, timeouts)
+            text = None
+            for attempt in range(1, 4):
+                try:
+                    async with session.get(url, headers=headers, timeout=self.timeout) as response:
+                        if response.status == 200:
+                            text = await response.text()
+                            _LOGGER.debug("Downloaded numMacro.xml successfully (%d bytes)", len(text))
+                            break
+                        _LOGGER.warning("numMacro.xml attempt %d failed: status %d", attempt, response.status)
+                except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                    _LOGGER.warning("numMacro.xml attempt %d failed: %s", attempt, e)
+                await asyncio.sleep(1)
 
-                text = await response.text()
-                _LOGGER.debug("Downloaded numMacro.xml successfully (%d bytes)", len(text))
+            if text is None:
+                _LOGGER.error("Failed to download numMacro.xml after 3 attempts")
+                return None
 
             # Parse macro IDs
             macro_ids = self._parser.parse_macro_ids(text)
@@ -442,20 +488,22 @@ class CombivoxWebClient:
                              attempt, max_retries, labels_url, headers_with_referer.get("Referer"),
                              cookie, payload)
 
-                async with session.post(labels_url, headers=headers_with_referer, data=payload, timeout=self.timeout) as response:
-                    if response.status == 200:
-                        text = await response.text()
-                        _LOGGER.info("Downloaded macro labels successfully on attempt %d (%d bytes)", attempt, len(text))
-                        break
-                    else:
+                try:
+                    async with session.post(labels_url, headers=headers_with_referer, data=payload, timeout=self.timeout) as response:
+                        if response.status == 200:
+                            text = await response.text()
+                            _LOGGER.info("Downloaded macro labels successfully on attempt %d (%d bytes)", attempt, len(text))
+                            break
                         _LOGGER.warning("Attempt %d failed: status %d", attempt, response.status)
-                        if attempt < max_retries:
-                            await asyncio.sleep(1)  # Wait 1 second between retries
+                except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                    # e.g. corrupted HTTP status line from the panel: retry instead of aborting
+                    _LOGGER.warning("Attempt %d failed: %s", attempt, e)
+                if attempt < max_retries:
+                    await asyncio.sleep(1)  # Wait 1 second between retries
 
             if text is None:
-                _LOGGER.warning("Failed to download macro labels after %d attempts (using IDs only)", max_retries)
-                # Return macros without names
-                return [{"macro_id": m_id, "macro_name": f"Macro {m_id}"} for m_id in macro_ids]
+                _LOGGER.warning("Failed to download macro labels after %d attempts (keeping cached names)", max_retries)
+                return self._fallback_macros(macro_ids)
 
             _LOGGER.debug("Macro labels downloaded successfully (%d bytes)", len(text))
 
@@ -466,8 +514,8 @@ class CombivoxWebClient:
                 _LOGGER.debug("Parsed %d macro labels", len(macros))
                 return macros
             else:
-                _LOGGER.warning("Failed to parse macro labels, using IDs only")
-                return [{"macro_id": m_id, "macro_name": f"Macro {m_id}"} for m_id in macro_ids]
+                _LOGGER.warning("Failed to parse macro labels (keeping cached names)")
+                return self._fallback_macros(macro_ids)
 
         except Exception as e:
             _LOGGER.error("Error downloading macros configuration: %s", e)
@@ -525,13 +573,25 @@ class CombivoxWebClient:
             url = f"{self.base_url}{NUMCOMANDIPROG_URL}"
             _LOGGER.debug("Downloading numComandiProg.xml: URL=%s", url)
 
-            async with session.get(url, headers=headers, timeout=self.timeout) as response:
-                if response.status != 200:
-                    _LOGGER.error("Failed to download numComandiProg.xml: status %d", response.status)
-                    return None
+            # Retry also on transport errors: some panels occasionally send a
+            # corrupted HTTP status line (e.g. b'\x02\x04\x02\x18/1.1 200 OK'),
+            # which aiohttp raises as ClientResponseError instead of a status.
+            text = None
+            for attempt in range(1, 4):
+                try:
+                    async with session.get(url, headers=headers, timeout=self.timeout) as response:
+                        if response.status == 200:
+                            text = await response.text()
+                            _LOGGER.debug("Downloaded numComandiProg.xml successfully (%d bytes)", len(text))
+                            break
+                        _LOGGER.warning("numComandiProg.xml attempt %d failed: status %d", attempt, response.status)
+                except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                    _LOGGER.warning("numComandiProg.xml attempt %d failed: %s", attempt, e)
+                await asyncio.sleep(1)
 
-                text = await response.text()
-                _LOGGER.debug("Downloaded numComandiProg.xml successfully (%d bytes)", len(text))
+            if text is None:
+                _LOGGER.error("Failed to download numComandiProg.xml after 3 attempts")
+                return None
 
             # Parse command IDs
             command_ids = self._parser.parse_command_ids(text)
@@ -541,56 +601,225 @@ class CombivoxWebClient:
 
             _LOGGER.debug("Found %d command IDs: %s", len(command_ids), command_ids)
 
-            # Step 4: Download command labels using the IDs
-            # Build comandi parameter with command IDs
-            comandi_param = ";".join(str(c_id) for c_id in command_ids) + ";"
+            # Step 4: Download command labels, COMMAND_LABELS_CHUNK ids per request.
+            # The panel web UI (jscript4.js) never asks for more than 4 labels at
+            # once: with all ids in one request (31 on an Amica 64 LTE) the panel
+            # answers with a corrupted response (first bytes of the HTTP status
+            # line overwritten, e.g. b'\x02\x04\x02\x18/1.1 200 OK') every time.
             labels_url = f"{self.base_url}{LABELCOMANDI_URL}"
-
-            # Build POST payload
-            payload = f"comandi={comandi_param}"
 
             # Add Referer header as required by the panel
             headers_with_referer = headers.copy()
             headers_with_referer["Referer"] = f"{self.base_url}/index.htm?id=6"
 
-            # Try multiple times to download labels (panel takes time to respond)
-            max_retries = 10
-            text = None
+            max_retries = 5  # per chunk
+            commands: List[Dict[str, Any]] = []
+            failed_chunks = 0
 
-            for attempt in range(1, max_retries + 1):
-                _LOGGER.debug("Downloading command labels (attempt %d/%d): URL=%s, Referer=%s, cookie=%s, payload=%s",
-                             attempt, max_retries, labels_url, headers_with_referer.get("Referer"),
-                             cookie, payload)
+            for chunk_start in range(0, len(command_ids), COMMAND_LABELS_CHUNK):
+                chunk = command_ids[chunk_start:chunk_start + COMMAND_LABELS_CHUNK]
+                payload = "comandi=" + ";".join(str(c_id) for c_id in chunk) + ";"
+                text = None
 
-                async with session.post(labels_url, headers=headers_with_referer, data=payload, timeout=self.timeout) as response:
-                    if response.status == 200:
-                        text = await response.text()
-                        _LOGGER.info("Downloaded command labels successfully on attempt %d (%d bytes)", attempt, len(text))
-                        break
-                    else:
-                        _LOGGER.warning("Attempt %d failed: status %d", attempt, response.status)
-                        if attempt < max_retries:
-                            await asyncio.sleep(1)  # Wait 1 second between retries
+                for attempt in range(1, max_retries + 1):
+                    _LOGGER.debug("Downloading command labels %s (attempt %d/%d): URL=%s, payload=%s",
+                                  chunk, attempt, max_retries, labels_url, payload)
+                    try:
+                        async with session.post(labels_url, headers=headers_with_referer, data=payload, timeout=self.timeout) as response:
+                            if response.status == 200:
+                                text = await response.text()
+                                break
+                            _LOGGER.warning("Command labels %s attempt %d failed: status %d", chunk, attempt, response.status)
+                    except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                        # e.g. corrupted HTTP status line from the panel: retry instead of aborting
+                        _LOGGER.warning("Command labels %s attempt %d failed: %s", chunk, attempt, e)
+                    if attempt < max_retries:
+                        await asyncio.sleep(1)  # Wait 1 second between retries
 
-            if text is None:
-                _LOGGER.warning("Failed to download command labels after %d attempts (using IDs only)", max_retries)
-                # Return commands without names
-                return [{"command_id": c_id, "command_name": f"Command {c_id}", "command_type": "button"} for c_id in command_ids]
+                # Step 5: Parse this chunk's labels
+                parsed = self._parser.parse_command_labels(text, chunk) if text is not None else []
+                if parsed:
+                    commands.extend(parsed)
+                else:
+                    failed_chunks += 1
+                    _LOGGER.warning("Failed to get command labels %s (keeping cached names)", chunk)
+                    commands.extend(self._fallback_commands(chunk))
 
-            _LOGGER.debug("Command labels downloaded successfully (%d bytes)", len(text))
-
-            # Step 5: Parse command labels
-            commands = self._parser.parse_command_labels(text, command_ids)
-
-            if commands:
-                _LOGGER.debug("Parsed %d command labels", len(commands))
-                return commands
-            else:
-                _LOGGER.warning("Failed to parse command labels, using IDs only")
-                return [{"command_id": c_id, "command_name": f"Command {c_id}", "command_type": "button"} for c_id in command_ids]
+            _LOGGER.info("Loaded labels for %d commands (%d request(s) failed)", len(commands), failed_chunks)
+            return commands
 
         except Exception as e:
             _LOGGER.error("Error downloading commands configuration: %s", e)
+            return None
+
+    def _fallback_macros(self, macro_ids: List[int]) -> List[Dict[str, Any]]:
+        """
+        Macros for the given ids when labels could not be downloaded.
+
+        Reuse the names already known (cache file / previous download) so a
+        failed download does not overwrite good names with "Macro N" in the
+        cache and in the entities; unknown ids get the generic name.
+        """
+        known = {m.get("macro_id"): m for m in (self._macros_config or [])}
+        return [known.get(m_id) or {"macro_id": m_id, "macro_name": f"Macro {m_id}"}
+                for m_id in macro_ids]
+
+    def _fallback_commands(self, command_ids: List[int]) -> List[Dict[str, Any]]:
+        """Commands for the given ids when labels could not be downloaded (see _fallback_macros)."""
+        known = {c.get("command_id"): c for c in (self._commands_config or [])}
+        return [known.get(c_id) or {"command_id": c_id, "command_name": f"Command {c_id}", "command_type": "button"}
+                for c_id in command_ids]
+
+    async def _fetch_text(self, path: str, attempts: int = 3, referer: Optional[str] = None,
+                          payload: Optional[str] = None) -> Optional[str]:
+        """GET (or POST when payload is given) a panel file with the session cookie,
+        retrying on HTTP/transport errors."""
+        session = self._auth.get_session()
+        if not session:
+            return None
+        headers = {}
+        cookie = self._auth.get_cookie()
+        if cookie:
+            headers["Cookie"] = cookie
+        if referer:
+            headers["Referer"] = f"{self.base_url}{referer}"
+        url = f"{self.base_url}{path}"
+
+        for attempt in range(1, attempts + 1):
+            try:
+                request = (session.post(url, headers=headers, data=payload, timeout=self.timeout)
+                           if payload is not None else
+                           session.get(url, headers=headers, timeout=self.timeout))
+                async with request as response:
+                    if response.status == 200:
+                        return await response.text()
+                    _LOGGER.debug("GET %s attempt %d: status %d", path, attempt, response.status)
+            except (aiohttp.ClientError, asyncio.TimeoutError) as e:
+                _LOGGER.debug("GET %s attempt %d failed: %s", path, attempt, e)
+            if attempt < attempts:
+                await asyncio.sleep(1)
+        return None
+
+    async def _download_ambients_config(self) -> Optional[List[Dict[str, Any]]]:
+        """
+        Download the thermostat ambients, as the panel web UI page id=43 does:
+        reqProg.cgi?id=43 until ready, numAmbProg.xml (ids + type flags), then
+        labelAmbienti.xml AMBIENT_LABELS_CHUNK ids per request.
+
+        Returns:
+            [{"ambient_id", "ambient_type", "ambient_name"}, ...], [] if the panel
+            has none, None on failure (cached config is kept).
+        """
+        try:
+            if not self._auth.is_authenticated():
+                return None
+
+            # Prepare data: the web UI repeats reqProg while it answers WAIT/RESEND
+            for _ in range(10):
+                ro = await self._fetch_text(f"{REQPROG_URL}?id=43", attempts=1, referer="/index.htm?id=43")
+                if ro is not None and ro.strip() not in ("WAIT", "RESEND"):
+                    break
+                await asyncio.sleep(0.5)
+
+            text = await self._fetch_text(NUMAMBPROG_URL, referer="/index.htm?id=43")
+            if text is None:
+                _LOGGER.warning("Failed to download numAmbProg.xml")
+                return None
+            ambients = self._parser.parse_ambient_ids(text)
+            if not ambients:
+                _LOGGER.info("No thermostat ambients found")
+                return []
+
+            known = {a.get("ambient_id"): a.get("ambient_name") for a in (self._ambients_config or [])}
+            ids = [a["ambient_id"] for a in ambients]
+            names: Dict[int, Optional[str]] = {}
+            for start in range(0, len(ids), AMBIENT_LABELS_CHUNK):
+                chunk = ids[start:start + AMBIENT_LABELS_CHUNK]
+                payload = "comandi=" + ";".join(str(i) for i in chunk) + ";"
+                labels_xml = await self._fetch_text(LABELAMBIENTI_URL, attempts=5,
+                                                    referer="/index.htm?id=43", payload=payload)
+                labels = self._parser.parse_ambient_labels(labels_xml) if labels_xml else []
+                if not labels:
+                    _LOGGER.warning("Failed to get ambient labels %s (keeping cached names)", chunk)
+                for idx, amb_id in enumerate(chunk):
+                    names[amb_id] = labels[idx] if idx < len(labels) else None
+
+            for a in ambients:
+                amb_id = a["ambient_id"]
+                # Same default as the web UI: "Ambiente <id+1>"
+                a["ambient_name"] = names.get(amb_id) or known.get(amb_id) or f"Ambiente {amb_id + 1}"
+
+            _LOGGER.info("Loaded %d thermostat ambients", len(ambients))
+            return ambients
+
+        except Exception as e:
+            _LOGGER.warning("Error downloading ambients configuration: %s", e)
+            return None
+
+    def get_ambients_config(self) -> List[Dict[str, Any]]:
+        """Return the thermostat ambients configuration."""
+        return self._ambients_config
+
+    async def get_clima_list(self) -> Optional[Dict[int, Dict[str, int]]]:
+        """Temperature and state flags of every ambient (reqClima.cgi?id=43&req=255)."""
+        text = await self._fetch_text(f"{REQCLIMA_URL}?id=43&req=255", attempts=2)
+        return self._parser.parse_clima_list(text)
+
+    async def get_clima_detail(self, ambient_id: int) -> Optional[Dict[str, int]]:
+        """Temperature, setpoint, state and thermostat number of one ambient (reqClima.cgi?id=45&req=N)."""
+        text = await self._fetch_text(f"{REQCLIMA_URL}?id=45&req={ambient_id}", attempts=2)
+        return self._parser.parse_clima_detail(text)
+
+    async def set_clima_setpoint(self, thermostat: int, value: int) -> bool:
+        """
+        Set a thermostat setpoint: POST execClima.xml nCmd=<thermostat>&idc=49&val=<half degrees>.
+
+        The panel web UI (jscript45.js) treats <bs>0D</bs> as accepted and
+        anything else as "COMANDO NON ESEGUITO!".
+        """
+        import re
+
+        if not self._auth.is_authenticated():
+            if not await self._auth.authenticate():
+                _LOGGER.error("Reauthentication failed, cannot set thermostat %d", thermostat)
+                return False
+
+        payload = f"nCmd={thermostat}&idc=49&val={value}"
+        text = await self._fetch_text(EXECCLIMA_URL, attempts=1, referer="/index.htm?id=45", payload=payload)
+        bs_match = re.search(r"<bs>\s*([0-9A-Fa-f]+)\s*</bs>", text or "")
+        if bs_match and bs_match.group(1).upper() == EXECCLIMA_SUCCESS_BS:
+            _LOGGER.debug("Thermostat %d setpoint %d accepted", thermostat, value)
+            return True
+        _LOGGER.error("Thermostat %d setpoint %d rejected by panel: %s", thermostat, value,
+                      bs_match.group(1) if bs_match else (text or "no response")[:100])
+        return False
+
+    async def _download_command_layout(self) -> Optional[Dict[str, int]]:
+        """
+        Download the command state layout published by the panel web UI.
+
+        jscript.js holds the <si> offsets (s17 = bitmap of commands 1..outN,
+        s18 = one byte per command outN+1..outN+outRfN), jscript4.js holds
+        outN/outRfN. Using them avoids fixed offsets, which differ between
+        models (e.g. Amica 64 LTE: s17=826, s18=862, outN=144, outRfN=64).
+
+        Returns:
+            Layout dict, or None (legacy fixed offsets will be used).
+        """
+        try:
+            if not self._auth.is_authenticated():
+                return None
+            jscript = await self._fetch_text(JSCRIPT_URL)
+            jscript4 = await self._fetch_text(JSCRIPT4_URL)
+            if not jscript or not jscript4:
+                _LOGGER.info("Command layout JS not available, using legacy command offsets")
+                return None
+            layout = self._parser.parse_command_layout(jscript, jscript4)
+            if layout:
+                _LOGGER.info("Command state layout from panel: %s", layout)
+            return layout
+        except Exception as e:
+            _LOGGER.warning("Error downloading command layout: %s", e)
             return None
 
     async def _load_config_from_file(self) -> bool:
@@ -620,6 +849,14 @@ class CombivoxWebClient:
                 self._commands_config = config['commands']
                 _LOGGER.info("Loaded %d commands from cache file", len(self._commands_config))
 
+            if config.get('ambients'):
+                self._ambients_config = config['ambients']
+                _LOGGER.info("Loaded %d ambients from cache file", len(self._ambients_config))
+
+            if config.get('command_layout'):
+                self._command_layout = config['command_layout']
+                _LOGGER.info("Loaded command layout from cache file: %s", self._command_layout)
+
             return True
 
         except Exception as e:
@@ -640,6 +877,8 @@ class CombivoxWebClient:
                 "areas": self._areas_config,
                 "macros": self._macros_config,
                 "commands": self._commands_config,
+                "command_layout": self._command_layout,
+                "ambients": self._ambients_config,
             }
 
             import asyncio
@@ -803,6 +1042,7 @@ class CombivoxWebClient:
             max_aree=max_aree,
             zone_ids=self._zone_ids,  # Pass zone_ids from numZoneProg.xml
             device_variant=(self._device_info or {}).get("variant"),
+            command_layout=self._command_layout,
         )
 
     async def arm_areas(self, areas: List[int], mode: str = "away", arm_mode: str = "normal") -> bool:
@@ -1385,8 +1625,17 @@ class CombivoxWebClient:
                              response.status, response_text[:200] if response_text else "None")
 
                 if response.status == 200:
-                    # TODO: Parse response to verify success (currently no response format known)
-                    _LOGGER.debug("Command %d (%s) executed successfully", command_id, action)
+                    # Panel web UI (jscript4.js readCmdState): <bs>05</bs> = accepted,
+                    # any other value = "COMANDO NON ESEGUITO!". Responses without
+                    # <bs> are treated as success, as before.
+                    import re
+                    bs_match = re.search(r"<bs>\s*([0-9A-Fa-f]+)\s*</bs>", response_text or "")
+                    if bs_match and bs_match.group(1).upper() != EXECCMD_SUCCESS_BS:
+                        _LOGGER.error("Command %d (%s) rejected by panel: bs=%s",
+                                      command_id, action, bs_match.group(1))
+                        return False
+                    _LOGGER.debug("Command %d (%s) executed successfully (bs=%s)", command_id, action,
+                                  bs_match.group(1) if bs_match else "n/a")
                     return True
                 else:
                     _LOGGER.error("Command failed: HTTP %d, response=%s, payload=%s",

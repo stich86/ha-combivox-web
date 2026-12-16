@@ -10,6 +10,7 @@ This page lists tested and confirmed compatible Combivox alarm panel models.
 | Amica 64 GSM | AmicaWeb Plus | 5.5 | 3.0/2.3 | @Ale76xx | ✅ Working | Full functionality confirmed |
 | Amica 64 LTE | AmicaWeb Plus | 5.1 | 3.4/2.6 | @recluta76 | ✅ Working | Full functionality confirmed |
 | Elisa 24 GSM | SmartWeb | 6.6 | 2.9/2.8 | @sraymond88 | ✅ Working | Full functionality confirmed |
+| Amica 64 LTE | AmicaWeb Plus | 6.9 | 3.9 | @casettalosine | ✅ Working | Full functionality confirmed, including command switches (domotic outputs, 433 MHz shutter receivers) |
 
 
 ## Expected Compatibility
