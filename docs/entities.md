@@ -273,6 +273,10 @@ The command is accepted only when the panel answers `<bs>05</bs>`; otherwise an 
 
 **Category:** CONFIG, or none (primary control) for the command types selected in the option **Command types shown as controls**.
 
+**Command sequencing:** the panel accepts (`<bs>05</bs>`) but drops a command sent while it is still executing the previous one. Commands are therefore sent one at a time: after each one the status is read until the panel is no longer busy (byte `s3` ≠ `05`, at most 8 s). An OFF is not sent when the panel already reports the output OFF and nothing is in progress, and the same OFF/ON is not queued twice. This matters when two switches drive one motor (e.g. a time-based cover turning one direction off and the other on a few ms apart).
+
+**OFF state:** shown as soon as the panel accepts the OFF; a stale ON read in the next seconds (the panel can stay busy up to ~5 s) is ignored.
+
 > **Note:** An output with a duration programmed on the panel turns itself off when the duration expires; the switch follows it at the next poll.
 
 > **Note:** Command names are downloaded in requests of 4 ids, as the web interface does: larger requests make the panel send a corrupted HTTP response. Names are cached and kept if a later download fails.

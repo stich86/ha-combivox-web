@@ -89,6 +89,7 @@ After initial setup, click **Configure** on the integration to access advanced o
 - **Scan Interval**: Polling interval in seconds (1-300, default: 5)
 - **Code**: Master Code used to authenticate and arm\disarm areas and macros
 - **Unavailable after**: seconds without a valid answer from the panel before entities become unavailable (10-3600, default: 60). Until then the last good values are kept.
+- **Command state confirmed by the panel**: command switches turn ON only when the panel status reports the output active (status read again 1, 2, 3 and 5 s after the command), instead of as soon as the command is accepted. Useful with time-based covers that wait for the relay confirmation (e.g. Cover Time Based "wait for relay feedback") (default: off).
 - **Thermostat poll interval**: seconds between thermostat reads (10-600, default: 30)
 - **One device per thermostat**: each thermostat becomes its own device named after the ambient, linked to the panel, so it can be assigned to its room (default: off, thermostats are entities of the panel device). Changing it reloads the integration.
 - **Command types shown as controls**: command types (as set on the panel: lights, shutters, gates, ...) whose switches are shown as primary controls instead of configuration entities (default: none). Changing it reloads the integration.
