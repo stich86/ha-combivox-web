@@ -241,6 +241,36 @@ class SwitchOffTests(unittest.IsolatedAsyncioTestCase):
         sw._handle_coordinator_update()
         self.assertTrue(sw._attr_is_on)
 
+    async def test_second_off_after_accepted_off_not_sent(self):
+        sw, client = self.switch({173: True})
+        sw._attr_is_on = True
+
+        async def accept(command_id, activate, on_sent=None):
+            if on_sent:
+                on_sent()
+            return True
+        client.execute_command = AsyncMock(side_effect=accept)
+        await sw.async_turn_off()
+        await sw.async_turn_off()  # e.g. cover endpoint stop, then close
+        self.assert_sent(client, [False])
+
+    async def test_off_sent_after_panel_reports_on_again(self):
+        sw, client = self.switch({173: True})
+        sw._attr_is_on = True
+
+        async def accept(command_id, activate, on_sent=None):
+            if on_sent:
+                on_sent()
+            return True
+        client.execute_command = AsyncMock(side_effect=accept)
+        await sw.async_turn_off()
+        sw._off_accepted -= switch_module.OFF_HOLD + 1
+        sw._handle_coordinator_update()  # wall button: panel says ON
+        self.assertTrue(sw._attr_is_on)
+        self.assertIsNone(sw._off_accepted)
+        await sw.async_turn_off()
+        self.assert_sent(client, [False, False])
+
     async def test_on_clears_off_hold(self):
         sw, client = self.switch({173: True})
         sw._off_accepted = switch_module.time.monotonic()

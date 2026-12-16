@@ -152,6 +152,9 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
                     and time.monotonic() - self._off_accepted < OFF_HOLD):
                 # Status read before the accepted OFF shows: keep OFF
                 return
+            if is_on:
+                # ON on the panel (e.g. wall button): our last OFF is history
+                self._off_accepted = None
             self._attr_is_on = is_on
 
         self.async_write_ha_state()
@@ -229,6 +232,14 @@ class CombivoxCommandSwitch(CoordinatorEntity, SwitchEntity):
 
     async def async_turn_off(self, **kwargs: Any) -> None:
         """Turn the switch off."""
+        if self._off_accepted is not None and not self._attr_is_on and not self._inflight:
+            # HA turned it off itself (panel accepted) and nothing turned it on
+            # since: another OFF would only keep the panel busy
+            _LOGGER.debug("Command switch %d (%s) already turned off by HA - not sent",
+                          self.command_id, self.command_name)
+            self.async_write_ha_state()
+            return
+
         if self._panel_reports_off():
             # No command for an output that is already OFF: the panel would
             # be busy with it and drop the command that follows (e.g. a cover
