@@ -208,6 +208,7 @@ class AlarmRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.user.arm_areas = AsyncMock(return_value=True)
         self.user.disarm_areas = AsyncMock(return_value=True)
         self.user.execute_macro = AsyncMock(return_value=True)
+        self.user.get_status = AsyncMock(return_value=None)
         self.pins = []
         @asynccontextmanager
         async def session(code):
@@ -263,6 +264,47 @@ class AlarmRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.master.disarm_areas.assert_not_awaited()
         self.master.arm_areas.assert_not_awaited()
         self.user.arm_areas.assert_not_awaited()
+
+    async def test_nonstandard_disarm_scenario_result_is_confirmed_by_state(self):
+        self.panel.areas_disarm = []
+        self.panel.macro_disarm = '3'
+        self.user.execute_macro.return_value = False
+        before = {'state': 'armed_home', 'armed_areas': [2]}
+        self.user.get_status.side_effect = [before, before,
+            {'state': 'disarmed', 'armed_areas': []}]
+        await self.panel.async_alarm_disarm(code='9876')
+        self.user.execute_macro.assert_awaited_once_with(3, 'Unknown')
+        self.coordinator.async_refresh.assert_awaited_once()
+        self.master.execute_macro.assert_not_called()
+
+    async def test_nonstandard_disarm_scenario_result_does_not_hide_failures(self):
+        self.panel.areas_disarm = []
+        self.panel.macro_disarm = '3'
+        self.user.execute_macro.return_value = False
+        armed = {'state': 'armed_home', 'armed_areas': [2]}
+        disarmed = {'state': 'disarmed', 'armed_areas': []}
+        for before, after in [(armed, armed), (armed, None),
+                (armed, {'state': 'disarmed'}),
+                (armed, {'state': 'triggered', 'armed_areas': []}),
+                (disarmed, disarmed), (None, disarmed)]:
+            with self.subTest(before=before, after=after):
+                self.user.execute_macro.reset_mock()
+                self.user.get_status.side_effect = [before, after, after, after]
+                with self.assertLogs(PACKAGE + '.alarm_control_panel', level='ERROR'):
+                    with self.assertRaises(HAError):
+                        await self.panel.async_alarm_disarm(code='9876')
+                self.user.execute_macro.assert_awaited_once_with(3, 'Unknown')
+        self.coordinator.async_refresh.assert_not_awaited()
+
+    async def test_failed_arming_scenario_is_not_confirmed_as_disarm(self):
+        self.panel.areas_night = []
+        self.panel.macro_night = '2'
+        self.user.execute_macro.return_value = False
+        self.user.get_status.return_value = {'state': 'disarmed', 'armed_areas': []}
+        with self.assertLogs(PACKAGE + '.alarm_control_panel', level='ERROR'):
+            with self.assertRaises(HAError):
+                await self.panel.async_alarm_arm_night(code='9876')
+        self.user.get_status.assert_not_awaited()
 
     async def test_failed_user_command_is_reported(self):
         self.user.disarm_areas.return_value = False

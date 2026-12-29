@@ -363,7 +363,8 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
             return "custom_bypass"
 
     async def _execute_macro_if_configured(
-        self, macro_id: str, client: Optional[CombivoxWebClient] = None
+        self, macro_id: str, client: Optional[CombivoxWebClient] = None,
+        confirm_disarm: bool = False,
     ) -> bool:
         """Execute a macro if configured."""
         if not macro_id:
@@ -385,8 +386,26 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
 
             _LOGGER.info("Executing macro %s: %s", macro_id, macro_name)
 
-            # Execute the macro
-            success = await (client or self.client).execute_macro(macro_id_int, macro_name)
+            command_client = client or self.client
+            # Only the configured disarm scenario has a known target state.
+            # Do not infer the result of arbitrary scenarios from their names.
+            before = await command_client.get_status() if confirm_disarm else None
+            success = await command_client.execute_macro(macro_id_int, macro_name)
+
+            if (not success and confirm_disarm and before
+                    and isinstance(before.get("armed_areas"), list)
+                    and before["armed_areas"]):
+                # A nonstandard result code can follow a successful command.
+                # Require a fresh, complete transition and never resend it.
+                for attempt in range(3):
+                    if attempt:
+                        await asyncio.sleep(1)
+                    updated = await command_client.get_status()
+                    if (updated and updated.get("state") == "disarmed"
+                            and updated.get("armed_areas") == []):
+                        success = True
+                        _LOGGER.info("Disarm scenario confirmed by panel status after a nonstandard response")
+                        break
 
             if success:
                 _LOGGER.info("Macro %s (%s) executed successfully", macro_id, macro_name)
@@ -515,7 +534,9 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
                 )
 
             if self.macro_disarm and not self.areas_disarm:
-                success = await self._execute_macro_if_configured(self.macro_disarm, client)
+                success = await self._execute_macro_if_configured(
+                    self.macro_disarm, client, confirm_disarm=self.use_user_code
+                )
             elif self.areas_disarm:
                 success = await client.disarm_areas(self.areas_disarm)
             else:
