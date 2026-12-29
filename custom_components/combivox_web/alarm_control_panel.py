@@ -33,6 +33,7 @@ from .const import (
     CONF_ARM_MODE_NIGHT,
     CONF_ARM_MODE_CUSTOM_BYPASS,
     CONF_USE_USER_CODE,
+    CONF_REQUIRE_ARM_CODE,
     CONF_MACRO_AWAY,
     CONF_MACRO_HOME,
     CONF_MACRO_NIGHT,
@@ -106,6 +107,7 @@ async def async_setup_entry(
         arm_mode_night=arm_mode_night,
         arm_mode_custom_bypass=arm_mode_custom_bypass,
         use_user_code=entry.options.get(CONF_USE_USER_CODE, False),
+        require_arm_code=entry.options.get(CONF_REQUIRE_ARM_CODE, False),
     )
 
     async_add_entities([entity], update_before_add=True)
@@ -140,6 +142,7 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
         arm_mode_night: str = "normal",
         arm_mode_custom_bypass: str = "normal",
         use_user_code: bool = False,
+        require_arm_code: bool = False,
     ):
         """Initialize the alarm control panel."""
         super().__init__(coordinator)
@@ -182,9 +185,10 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
         if enable_bypass:
             self._attr_supported_features |= AlarmControlPanelEntityFeature.ARM_CUSTOM_BYPASS
 
-        # Arming remains code-free; an explicitly supplied PIN is still honored.
+        # Tell the card whether to ask for a PIN; enforce this server-side too.
         self.use_user_code = use_user_code
-        self._attr_code_arm_required = False
+        self.require_arm_code = require_arm_code
+        self._attr_code_arm_required = require_arm_code
 
         _LOGGER.debug("Alarm panel initialized - arm modes: away=%s, home=%s, night=%s, custom_bypass=%s",
                      self.arm_mode_away, self.arm_mode_home, self.arm_mode_night, self.arm_mode_custom_bypass)
@@ -192,12 +196,23 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
     def update_use_user_code(self, enabled: bool) -> None:
         """Update command authentication without replacing polling credentials."""
         self.use_user_code = enabled
-        self._attr_code_arm_required = False
+        self.async_write_ha_state()
+
+    def update_require_arm_code(self, enabled: bool) -> None:
+        """Update both the card's PIN requirement and backend enforcement."""
+        self.require_arm_code = enabled
+        self._attr_code_arm_required = enabled
         self.async_write_ha_state()
 
     @asynccontextmanager
     async def _command_client(self, code: Optional[str], disarm: bool = False):
         """Choose legacy authentication or delegate PIN validation to the panel."""
+        if not disarm and self.require_arm_code:
+            if not isinstance(code, str) or not code:
+                raise ServiceValidationError("An arming PIN is required")
+            if not self.use_user_code and code != self.client.code:
+                raise ServiceValidationError("Invalid arming PIN")
+
         if not self.use_user_code:
             if disarm and (not code or code != self.client.code):
                 raise ServiceValidationError("Invalid disarm PIN")

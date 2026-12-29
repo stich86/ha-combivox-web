@@ -274,6 +274,44 @@ class AlarmRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.master.arm_areas.assert_not_awaited()
         self.user.arm_areas.assert_not_awaited()
 
+    async def test_arming_pin_requirement_is_updated_live(self):
+        self.panel.async_write_ha_state = MagicMock()
+        self.panel.update_require_arm_code(True)
+        self.assertTrue(self.panel.require_arm_code)
+        self.assertTrue(self.panel._attr_code_arm_required)
+        self.panel.update_use_user_code(False)
+        self.assertTrue(self.panel._attr_code_arm_required)
+        self.panel.update_require_arm_code(False)
+        self.assertFalse(self.panel._attr_code_arm_required)
+        self.assertEqual(self.panel.async_write_ha_state.call_count, 3)
+
+    async def test_required_arming_pin_blocks_direct_calls_without_a_pin(self):
+        self.panel.require_arm_code = True
+        for mode in ('home', 'night', 'away', 'custom_bypass'):
+            for pin in (None, '', 1234):
+                with self.subTest(mode=mode, pin=pin), self.assertRaises(ValidationError):
+                    await getattr(self.panel, 'async_alarm_arm_' + mode)(code=pin)
+        self.master.arm_areas.assert_not_awaited()
+        self.user.arm_areas.assert_not_awaited()
+        self.assertEqual(self.pins, [])
+
+    async def test_required_arming_pin_is_validated_locally_in_legacy_mode(self):
+        self.panel.require_arm_code = True
+        self.panel.use_user_code = False
+        with self.assertRaises(ValidationError):
+            await self.panel.async_alarm_arm_home(code='wrong')
+        self.master.arm_areas.assert_not_awaited()
+        await self.panel.async_alarm_arm_home(code='123456')
+        self.master.arm_areas.assert_awaited_once_with([1], mode='home', arm_mode='normal')
+        self.assertEqual(self.pins, [])
+
+    async def test_required_arming_pin_is_forwarded_in_user_mode(self):
+        self.panel.require_arm_code = True
+        await self.panel.async_alarm_arm_night(code='9876')
+        self.assertEqual(self.pins, ['9876'])
+        self.user.arm_areas.assert_awaited_once_with([1], mode='night', arm_mode='immediate')
+        self.master.arm_areas.assert_not_awaited()
+
 
 class OptionsTests(unittest.TestCase):
     def test_option_is_extracted_and_detected_without_overwriting_pin(self):
@@ -291,11 +329,14 @@ class OptionsTests(unittest.TestCase):
         current = namespace['_get_current_config'](None)
         disabled = namespace['_extract_new_config'](entry)
         self.assertFalse(disabled['use_user_code'])
-        entry.options = {'use_user_code': True}
+        self.assertFalse(disabled['require_arm_code'])
+        entry.options = {'use_user_code': True, 'require_arm_code': True}
         enabled = namespace['_extract_new_config'](entry)
         self.assertTrue(enabled['use_user_code'])
+        self.assertTrue(enabled['require_arm_code'])
         changes = namespace['_detect_changes'](enabled, current, 5)
         self.assertTrue(changes['use_user_code'])
+        self.assertTrue(changes['require_arm_code'])
         self.assertNotIn('code', enabled)
 
 

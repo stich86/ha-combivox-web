@@ -97,12 +97,18 @@ integration options to forward each arm/disarm request using the supplied PIN.
 The panel validates that PIN through a separate, short-lived authenticated
 session. The configured Master PIN is still used for status/configuration reads.
 An invalid supplied user PIN never falls back to the Master PIN. Disarming
-always requires a PIN; arming without one keeps using the configured session.
+always requires a PIN. Arming without one keeps using the configured session
+unless **Require a PIN for arming** is enabled.
 
 - A PIN is required for **disarming**, including actions called by scripts.
-- Arming remains code-free. To explicitly arm as a particular panel user, supply
+- Arming is code-free by default. To explicitly arm as a particular panel user, supply
   `data: {code: "USER_PIN"}`; the user's session is then used instead of the
   configured account. An empty arming PIN is treated as no PIN.
+- **Require a PIN for arming** is a separate option, off by default. When on,
+  the card requests a PIN (`code_arm_required: true`) and scripts/actions must
+  supply one too. This requirement is enforced by the integration, not just
+  the card. With per-user PINs enabled, the panel validates it in the user's
+  session; otherwise it must match the configured Master PIN.
 - Four-digit codes are padded to six digits, preserving leading zeros, using the
   same convention as the existing configured PIN.
 - Area-based actions and scenarios selected by the alarm panel use the caller's
@@ -116,6 +122,9 @@ always requires a PIN; arming without one keeps using the configured session.
   behavior and permissions must be verified on the actual module/firmware.
 
 The default is off, preserving existing installations and code-free arming.
+
+Both options can be changed without restarting the integration. Requiring an
+arming PIN does not change the separate per-user session setting.
 
 #### Area Configuration
 - **Areas for Away Mode**: Multi-select of area names for away arming
