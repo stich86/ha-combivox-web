@@ -296,6 +296,22 @@ class AlarmRoutingTests(unittest.IsolatedAsyncioTestCase):
                 self.user.execute_macro.assert_awaited_once_with(3, 'Unknown')
         self.coordinator.async_refresh.assert_not_awaited()
 
+    async def test_disarm_scenario_accepts_disarmed_without_gsm(self):
+        self.panel.areas_disarm = []
+        self.panel.macro_disarm = '3'
+        self.user.execute_macro.return_value = False
+        self.user.get_status.side_effect = [
+            {'state': 'disarmed', 'armed_areas': [2]},
+            {'state': 'disarmed_gsm_excluded', 'armed_areas': []},
+        ]
+        with self.assertLogs(PACKAGE + '.alarm_control_panel', level='WARNING') as logs:
+            await self.panel.async_alarm_disarm(code='9876')
+        self.assertTrue(any('before_armed_areas=[2]' in line for line in logs.output))
+        self.assertTrue(any('state=disarmed_gsm_excluded, armed_areas=[]' in line for line in logs.output))
+        self.assertFalse(any('9876' in line for line in logs.output))
+        self.user.execute_macro.assert_awaited_once_with(3, 'Unknown')
+        self.coordinator.async_refresh.assert_awaited_once()
+
     async def test_failed_arming_scenario_is_not_confirmed_as_disarm(self):
         self.panel.areas_night = []
         self.panel.macro_night = '2'

@@ -392,6 +392,14 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
             before = await command_client.get_status() if confirm_disarm else None
             success = await command_client.execute_macro(macro_id_int, macro_name)
 
+            if not success and confirm_disarm:
+                _LOGGER.warning(
+                    "Disarm scenario %s verification: before_state=%s, before_armed_areas=%s",
+                    macro_id,
+                    before.get("state") if before else None,
+                    before.get("armed_areas") if before else None,
+                )
+
             if (not success and confirm_disarm and before
                     and isinstance(before.get("armed_areas"), list)
                     and before["armed_areas"]):
@@ -401,7 +409,14 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
                     if attempt:
                         await asyncio.sleep(1)
                     updated = await command_client.get_status()
-                    if (updated and updated.get("state") == "disarmed"
+                    _LOGGER.warning(
+                        "Disarm scenario %s verification %d/3: state=%s, armed_areas=%s",
+                        macro_id, attempt + 1,
+                        updated.get("state") if updated else None,
+                        updated.get("armed_areas") if updated else None,
+                    )
+                    if (updated and updated.get("state") in (
+                            "disarmed", "disarmed_gsm_excluded")
                             and updated.get("armed_areas") == []):
                         success = True
                         _LOGGER.info("Disarm scenario confirmed by panel status after a nonstandard response")
