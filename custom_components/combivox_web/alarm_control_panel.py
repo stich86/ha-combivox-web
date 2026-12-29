@@ -364,7 +364,7 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
 
     async def _execute_macro_if_configured(
         self, macro_id: str, client: Optional[CombivoxWebClient] = None,
-        confirm_disarm: bool = False,
+        log_failure: bool = True,
     ) -> bool:
         """Execute a macro if configured."""
         if not macro_id:
@@ -386,45 +386,11 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
 
             _LOGGER.info("Executing macro %s: %s", macro_id, macro_name)
 
-            command_client = client or self.client
-            # Only the configured disarm scenario has a known target state.
-            # Do not infer the result of arbitrary scenarios from their names.
-            before = await command_client.get_status() if confirm_disarm else None
-            success = await command_client.execute_macro(macro_id_int, macro_name)
-
-            if not success and confirm_disarm:
-                _LOGGER.warning(
-                    "Disarm scenario %s verification: before_state=%s, before_armed_areas=%s",
-                    macro_id,
-                    before.get("state") if before else None,
-                    before.get("armed_areas") if before else None,
-                )
-
-            if (not success and confirm_disarm and before
-                    and isinstance(before.get("armed_areas"), list)
-                    and before["armed_areas"]):
-                # A nonstandard result code can follow a successful command.
-                # Require a fresh, complete transition and never resend it.
-                for attempt in range(3):
-                    if attempt:
-                        await asyncio.sleep(1)
-                    updated = await command_client.get_status()
-                    _LOGGER.warning(
-                        "Disarm scenario %s verification %d/3: state=%s, armed_areas=%s",
-                        macro_id, attempt + 1,
-                        updated.get("state") if updated else None,
-                        updated.get("armed_areas") if updated else None,
-                    )
-                    if (updated and updated.get("state") in (
-                            "disarmed", "disarmed_gsm_excluded")
-                            and updated.get("armed_areas") == []):
-                        success = True
-                        _LOGGER.info("Disarm scenario confirmed by panel status after a nonstandard response")
-                        break
+            success = await (client or self.client).execute_macro(macro_id_int, macro_name)
 
             if success:
                 _LOGGER.info("Macro %s (%s) executed successfully", macro_id, macro_name)
-            else:
+            elif log_failure:
                 _LOGGER.error("Failed to execute macro %s (%s)", macro_id, macro_name)
 
             return success
@@ -432,6 +398,39 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
         except Exception as e:
             _LOGGER.error("Error executing macro %s: %s", macro_id, e)
             return False
+
+    async def _confirm_scenario_disarm(self, before: Optional[Dict[str, Any]]) -> bool:
+        """Verify through the polling account after the command session closes.
+
+        Only read status: never repeat a scenario with the configured PIN.
+        Require an actual transition, not an already disarmed panel.
+        """
+        _LOGGER.warning(
+            "Disarm scenario %s monitoring verification: before_state=%s, before_armed_areas=%s",
+            self.macro_disarm,
+            before.get("state") if before else None,
+            before.get("armed_areas") if before else None,
+        )
+        if (not before or not isinstance(before.get("armed_areas"), list)
+                or not before["armed_areas"]):
+            return False
+
+        for attempt in range(6):
+            if attempt:
+                await asyncio.sleep(2)
+            updated = await self.client.get_status()
+            _LOGGER.warning(
+                "Disarm scenario %s monitoring verification %d/6: state=%s, armed_areas=%s",
+                self.macro_disarm, attempt + 1,
+                updated.get("state") if updated else None,
+                updated.get("armed_areas") if updated else None,
+            )
+            if (updated and updated.get("state") in (
+                    "disarmed", "disarmed_gsm_excluded")
+                    and updated.get("armed_areas") == []):
+                _LOGGER.info("Disarm scenario confirmed by monitoring session")
+                return True
+        return False
 
     def _determine_arm_strategy(self, macro: str, areas: List[int], mode: str) -> Dict[str, Any]:
         """Determine arm strategy based on macro/areas configuration.
@@ -542,6 +541,9 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
         _LOGGER.debug("Disarm called - macro_disarm='%s', areas_disarm=%s (type: %s)",
                      self.macro_disarm, self.areas_disarm, type(self.areas_disarm))
 
+        verify_scenario = bool(self.use_user_code and self.macro_disarm and not self.areas_disarm)
+        before = await self.client.get_status() if verify_scenario else None
+
         async with self._command_client(code, disarm=True) as client:
             if self.macro_disarm and self.areas_disarm:
                 _LOGGER.warning(
@@ -550,7 +552,7 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
 
             if self.macro_disarm and not self.areas_disarm:
                 success = await self._execute_macro_if_configured(
-                    self.macro_disarm, client, confirm_disarm=self.use_user_code
+                    self.macro_disarm, client, log_failure=not verify_scenario
                 )
             elif self.areas_disarm:
                 success = await client.disarm_areas(self.areas_disarm)
@@ -558,6 +560,11 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
                 areas_config = client.get_areas_config()
                 all_areas = [area["area_id"] for area in areas_config] if areas_config else list(range(1, 9))
                 success = await client.disarm_areas(all_areas)
+
+        if not success and verify_scenario:
+            success = await self._confirm_scenario_disarm(before)
+            if not success:
+                _LOGGER.error("Disarm scenario %s could not be confirmed by monitoring session", self.macro_disarm)
 
         if not success and self.use_user_code:
             raise HomeAssistantError("The panel did not confirm the requested disarm command")
