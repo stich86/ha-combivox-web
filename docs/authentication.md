@@ -89,6 +89,26 @@ logger:
 
 ## Session Management
 
+### Optional per-user alarm commands
+
+With `use_user_code` enabled in the integration options, `alarm_control_panel`
+arm/disarm actions authenticate a short-lived client using the PIN supplied by
+the caller. The polling client's credentials and session are not replaced.
+Failed user authentication is returned as an action error; no Master PIN
+fallback is attempted. The user client reuses existing panel metadata without
+downloading or persisting configuration with the user's account.
+
+The PIN is required for arming as well as disarming. This includes scripts and
+automations. Scenarios chosen as an alarm mode use the same user client.
+Standalone buttons and custom services are unchanged and use the configured
+account. The option does not implement Home Assistant user permissions.
+
+Command sessions are serialized and closed on success, failure or cancellation.
+The existing panel authentication protocol is unchanged. PINs, authentication
+URLs, generated credentials and session cookies must not be written to logs.
+Hardware testing is necessary to confirm restricted-user permissions, panel
+audit attribution and interaction with the configured polling session.
+
 The integration automatically handles session management:
 
 - **Automatic authentication**: Session is established when the integration starts

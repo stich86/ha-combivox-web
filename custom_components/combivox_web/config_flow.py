@@ -21,6 +21,7 @@ from .const import (
     DOMAIN,
     CONF_IP_ADDRESS,
     CONF_CODE,
+    CONF_USE_USER_CODE,
     CONF_PORT,
     CONF_AREAS_AWAY,
     CONF_AREAS_HOME,
@@ -124,6 +125,7 @@ class CombivoxOptionsFlowHandler(config_entries.OptionsFlow):
             vol.Required(CONF_CODE, default=current_code): str,
             vol.Optional(CONF_SCAN_INTERVAL, default=options.get(CONF_SCAN_INTERVAL, DEFAULT_SCAN_INTERVAL)): vol.All(vol.Coerce(int), vol.Range(min=1, max=300)),
             vol.Optional(CONF_ENABLE_CUSTOM_BYPASS, default=options.get(CONF_ENABLE_CUSTOM_BYPASS, False)): bool,
+            vol.Optional(CONF_USE_USER_CODE, default=options.get(CONF_USE_USER_CODE, False)): bool,
         })
 
         return self.async_show_form(step_id="init", data_schema=schema, errors=errors)
@@ -176,6 +178,7 @@ class CombivoxOptionsFlowHandler(config_entries.OptionsFlow):
                 # updated (if changed) in entry.data, the only source the client uses.
                 CONF_SCAN_INTERVAL: self._general_data.get(CONF_SCAN_INTERVAL),
                 CONF_ENABLE_CUSTOM_BYPASS: enable_bypass,
+                CONF_USE_USER_CODE: self._general_data.get(CONF_USE_USER_CODE, False),
                 CONF_AREAS_AWAY: to_int_list(user_input.get(CONF_AREAS_AWAY, [])),
                 CONF_AREAS_HOME: to_int_list(user_input.get(CONF_AREAS_HOME, [])),
                 CONF_AREAS_NIGHT: to_int_list(user_input.get(CONF_AREAS_NIGHT, [])),

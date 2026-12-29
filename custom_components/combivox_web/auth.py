@@ -90,13 +90,11 @@ class CombivoxAuth:
         # TVALUE4 = RAND_BEGIN + TVALUE3 + TVALUE4PERMGEN
         password = RAND_BEGIN + TVALUE3 + TVALUE4PERMGEN
 
-        _LOGGER.debug("Generated password: %s", password)
 
         # Base64 encoding with username
         credentials = f"{username}:{password}"
         b64_auth = base64.b64encode(credentials.encode()).decode()
 
-        _LOGGER.debug("Base64 string: %s", b64_auth)
 
         return password, b64_auth
 
@@ -128,7 +126,7 @@ class CombivoxAuth:
             data = {"Basic": b64_auth}
 
             # First call to login.cgi
-            _LOGGER.debug("Calling %s", login_url)
+            _LOGGER.debug("Calling panel login endpoint")
 
             async with self._session.post(
                 login_url,
@@ -136,17 +134,17 @@ class CombivoxAuth:
                 timeout=self.timeout
             ) as response:
                 if response.status != 200:
-                    _LOGGER.error("Error login.cgi: HTTP status %d, payload=%s", response.status, data)
+                    _LOGGER.error("Error login.cgi: HTTP status %d", response.status)
                     await self.close()
                     return False
 
-                _LOGGER.debug("Response login.cgi: HTTP status:%d, payload=%s", response.status, data)
+                _LOGGER.debug("Response login.cgi: HTTP status:%d", response.status)
 
             # Delay 1 second
             await asyncio.sleep(1)
 
             # Second call to login2.cgi with timing
-            _LOGGER.debug("Calling %s with timing", login2_url)
+            _LOGGER.debug("Waiting for panel login confirmation")
 
             for delay in [2, 3, 4, 5, 6, 7]:
                 await asyncio.sleep(1)
@@ -168,7 +166,6 @@ class CombivoxAuth:
                         for cookie_name, cookie_value in response.cookies.items():
                             self._cookie = f"{cookie_name}={cookie_value.value}"
                             _LOGGER.info("Authentication successful to Combivox panel at %s:%s", self.ip_address, self.port)
-                            _LOGGER.debug("All response cookies: %s", dict(response.cookies))
                             return True
 
                     # Also check in session cookie_jar
@@ -176,7 +173,6 @@ class CombivoxAuth:
                         for cookie in self._session.cookie_jar:
                             self._cookie = f"{cookie}={self._session.cookie_jar[cookie]}"
                             _LOGGER.info("Authentication successful to Combivox panel at %s:%s", self.ip_address, self.port)
-                            _LOGGER.debug("All session cookies: %s", dict(self._session.cookie_jar))
                             return True
 
             _LOGGER.error("No cookie found after authentication")
@@ -184,7 +180,8 @@ class CombivoxAuth:
             return False
 
         except Exception as e:
-            _LOGGER.error("Error during authentication: %s", e)
+            # HTTP exception messages may contain the credential-bearing URL.
+            _LOGGER.error("Error during authentication: %s", type(e).__name__)
             await self.close()
             return False
 

@@ -2,6 +2,7 @@
 
 import logging
 import asyncio
+from contextlib import asynccontextmanager
 from typing import Any, Dict, Optional, List
 
 from homeassistant.components.alarm_control_panel import (
@@ -12,9 +13,11 @@ from homeassistant.components.alarm_control_panel import (
 from homeassistant.config_entries import ConfigEntry
 from homeassistant.core import HomeAssistant
 from homeassistant.helpers.entity_platform import AddEntitiesCallback
+from homeassistant.exceptions import HomeAssistantError, ServiceValidationError
 from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .base import CombivoxWebClient
+from .exceptions import CombivoxAuthenticationError
 from .const import (
     DOMAIN,
     DATA_COORDINATOR,
@@ -29,6 +32,7 @@ from .const import (
     CONF_ARM_MODE_HOME,
     CONF_ARM_MODE_NIGHT,
     CONF_ARM_MODE_CUSTOM_BYPASS,
+    CONF_USE_USER_CODE,
     CONF_MACRO_AWAY,
     CONF_MACRO_HOME,
     CONF_MACRO_NIGHT,
@@ -101,6 +105,7 @@ async def async_setup_entry(
         arm_mode_home=arm_mode_home,
         arm_mode_night=arm_mode_night,
         arm_mode_custom_bypass=arm_mode_custom_bypass,
+        use_user_code=entry.options.get(CONF_USE_USER_CODE, False),
     )
 
     async_add_entities([entity], update_before_add=True)
@@ -134,6 +139,7 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
         arm_mode_home: str = "normal",
         arm_mode_night: str = "normal",
         arm_mode_custom_bypass: str = "normal",
+        use_user_code: bool = False,
     ):
         """Initialize the alarm control panel."""
         super().__init__(coordinator)
@@ -176,11 +182,35 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
         if enable_bypass:
             self._attr_supported_features |= AlarmControlPanelEntityFeature.ARM_CUSTOM_BYPASS
 
-        # Do not require code for arming
-        self._attr_code_arm_required = False 
+        # Preserve code-free arming unless per-user command authentication is enabled.
+        self.use_user_code = use_user_code
+        self._attr_code_arm_required = use_user_code
 
         _LOGGER.debug("Alarm panel initialized - arm modes: away=%s, home=%s, night=%s, custom_bypass=%s",
                      self.arm_mode_away, self.arm_mode_home, self.arm_mode_night, self.arm_mode_custom_bypass)
+
+    def update_use_user_code(self, enabled: bool) -> None:
+        """Update command authentication without replacing polling credentials."""
+        self.use_user_code = enabled
+        self._attr_code_arm_required = enabled
+        self.async_write_ha_state()
+
+    @asynccontextmanager
+    async def _command_client(self, code: Optional[str], disarm: bool = False):
+        """Choose legacy authentication or delegate PIN validation to the panel."""
+        if not self.use_user_code:
+            if disarm and (not code or code != self.client.code):
+                raise ServiceValidationError("Invalid disarm PIN")
+            yield self.client
+            return
+
+        try:
+            async with self.client.command_session(code) as client:
+                yield client
+        except CombivoxAuthenticationError:
+            raise ServiceValidationError(
+                "The panel could not authenticate the supplied user PIN"
+            ) from None
 
     async def async_added_to_hass(self) -> None:
         """Run when entity is added to HA."""
@@ -311,7 +341,9 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
             # Non-standard configuration
             return "custom_bypass"
 
-    async def _execute_macro_if_configured(self, macro_id: str) -> bool:
+    async def _execute_macro_if_configured(
+        self, macro_id: str, client: Optional[CombivoxWebClient] = None
+    ) -> bool:
         """Execute a macro if configured."""
         if not macro_id:
             return False
@@ -333,7 +365,7 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
             _LOGGER.info("Executing macro %s: %s", macro_id, macro_name)
 
             # Execute the macro
-            success = await self.client.execute_macro(macro_id_int, macro_name)
+            success = await (client or self.client).execute_macro(macro_id_int, macro_name)
 
             if success:
                 _LOGGER.info("Macro %s (%s) executed successfully", macro_id, macro_name)
@@ -366,7 +398,10 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
         else:
             return {"type": "areas", "data": areas}
 
-    async def _execute_arm_strategy(self, strategy: Dict[str, Any], mode: str, arm_mode: str) -> bool:
+    async def _execute_arm_strategy(
+        self, strategy: Dict[str, Any], mode: str, arm_mode: str,
+        code: Optional[str] = None,
+    ) -> bool:
         """Execute arm strategy and refresh state.
 
         Args:
@@ -377,14 +412,16 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
         Returns:
             bool: True if successful, False otherwise
         """
-        if strategy["type"] == "areas":
-            areas = strategy["data"]
-            _LOGGER.info("Arm %s - areas: %s, mode: %s", mode, areas, arm_mode)
-            success = await self.client.arm_areas(areas, mode=mode, arm_mode=arm_mode)
-        else:  # macro
-            macro = strategy["data"]
-            _LOGGER.info("Arm %s - using scenario (macro): %s", mode, macro)
-            success = await self._execute_macro_if_configured(macro)
+        async with self._command_client(code) as client:
+            if strategy["type"] == "areas":
+                areas = strategy["data"]
+                _LOGGER.info("Arm %s - areas: %s, mode: %s", mode, areas, arm_mode)
+                success = await client.arm_areas(areas, mode=mode, arm_mode=arm_mode)
+            else:
+                success = await self._execute_macro_if_configured(strategy["data"], client)
+
+        if not success and self.use_user_code:
+            raise HomeAssistantError("The panel did not confirm the requested arm command")
 
         if success:
             # Wait for command to take effect
@@ -396,7 +433,10 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
 
         return success
 
-    async def _arm_with_mode(self, mode: str, areas: List[int], macro_id: str, arm_mode: str) -> None:
+    async def _arm_with_mode(
+        self, mode: str, areas: List[int], macro_id: str, arm_mode: str,
+        code: Optional[str] = None,
+    ) -> None:
         """Generic arm method with macro/areas priority logic.
 
         Args:
@@ -420,57 +460,50 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
             return
 
         # Execute the determined strategy
-        await self._execute_arm_strategy(strategy, mode, arm_mode)
+        await self._execute_arm_strategy(strategy, mode, arm_mode, code)
 
     async def async_alarm_arm_away(self, code: Optional[str] = None) -> None:
         """Send arm away command."""
-        await self._arm_with_mode("away", self.areas_away, self.macro_away, self.arm_mode_away)
+        await self._arm_with_mode("away", self.areas_away, self.macro_away, self.arm_mode_away, code)
 
     async def async_alarm_arm_home(self, code: Optional[str] = None) -> None:
         """Send arm home command."""
-        await self._arm_with_mode("home", self.areas_home, self.macro_home, self.arm_mode_home)
+        await self._arm_with_mode("home", self.areas_home, self.macro_home, self.arm_mode_home, code)
 
     async def async_alarm_arm_night(self, code: Optional[str] = None) -> None:
         """Send arm night command."""
-        await self._arm_with_mode("night", self.areas_night, self.macro_night, self.arm_mode_night)
+        await self._arm_with_mode("night", self.areas_night, self.macro_night, self.arm_mode_night, code)
 
     async def async_alarm_arm_custom_bypass(self, code: Optional[str] = None) -> None:
         """Send arm custom bypass command."""
-        await self._arm_with_mode("custom_bypass", self.areas_custom_bypass, self.macro_custom_bypass, self.arm_mode_custom_bypass)
+        await self._arm_with_mode("custom_bypass", self.areas_custom_bypass, self.macro_custom_bypass, self.arm_mode_custom_bypass, code)
 
     async def async_alarm_disarm(self, code: Optional[str] = None) -> None:
-        # Validate code
-        if not code:
-            _LOGGER.warning("Disarm attempted without code")
-            return
-
-        if code != self.client.code:
-            _LOGGER.warning("Disarm attempted with invalid code")
-            return
-
         """Send disarm command."""
+        if not self.use_user_code and (not code or code != self.client.code):
+            _LOGGER.warning("Disarm attempted without a valid configured PIN")
+            return
+
         _LOGGER.debug("Disarm called - macro_disarm='%s', areas_disarm=%s (type: %s)",
                      self.macro_disarm, self.areas_disarm, type(self.areas_disarm))
 
-        # Use same strategy as arm: macro priority, then areas
-        if self.macro_disarm and self.areas_disarm:
-            _LOGGER.warning("Disarm - BOTH scenario (macro=%s) and areas (%s) configured. Using AREAS (priority).",
-                          self.macro_disarm, self.areas_disarm)
+        async with self._command_client(code, disarm=True) as client:
+            if self.macro_disarm and self.areas_disarm:
+                _LOGGER.warning(
+                    "Disarm has both scenario and areas configured; using areas"
+                )
 
-        if self.macro_disarm and not self.areas_disarm:
-            # Only macro configured, use it
-            _LOGGER.info("Disarm - using scenario (macro): %s", self.macro_disarm)
-            success = await self._execute_macro_if_configured(self.macro_disarm)
-        elif self.areas_disarm:
-            # Areas configured, disarm only selected areas
-            _LOGGER.info("Disarm areas: %s", self.areas_disarm)
-            success = await self.client.disarm_areas(self.areas_disarm)
-        else:
-            # Neither macro nor areas configured, disarm all areas as fallback
-            areas_config = self.client.get_areas_config()
-            all_areas = [area["area_id"] for area in areas_config] if areas_config else list(range(1, 9))
-            _LOGGER.info("Disarm all areas (no areas configured): %s", all_areas)
-            success = await self.client.disarm_areas(all_areas)
+            if self.macro_disarm and not self.areas_disarm:
+                success = await self._execute_macro_if_configured(self.macro_disarm, client)
+            elif self.areas_disarm:
+                success = await client.disarm_areas(self.areas_disarm)
+            else:
+                areas_config = client.get_areas_config()
+                all_areas = [area["area_id"] for area in areas_config] if areas_config else list(range(1, 9))
+                success = await client.disarm_areas(all_areas)
+
+        if not success and self.use_user_code:
+            raise HomeAssistantError("The panel did not confirm the requested disarm command")
 
         if success:
             # Wait for command to take effect
