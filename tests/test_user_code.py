@@ -116,6 +116,45 @@ class CommandSessionTests(unittest.IsolatedAsyncioTestCase):
                 self.assertFalse(await command.arm_areas([1]))
                 self.assertFalse(await command.disarm_areas([1]))
 
+    async def test_html_disarm_response_requires_the_exact_area_transition(self):
+        cases = [
+            ({'state': 'armed_home', 'armed_areas': [2]}, True),
+            ({'state': 'armed_home', 'armed_areas': [1, 2]}, False),
+            ({'state': 'disarmed', 'armed_areas': []}, False),
+            ({'state': 'triggered', 'armed_areas': [2]}, False),
+            ({'state': 'disarmed'}, False),
+            (None, False),
+        ]
+        for updated, expected in cases:
+            with self.subTest(updated=updated):
+                async with self.client.command_session('4321') as command:
+                    command._auth.is_authenticated.return_value = True
+                    response = MagicMock(status=200)
+                    response.text = AsyncMock(return_value='<html>Redirect</html>')
+                    session = command._auth.get_session.return_value
+                    session.post.return_value.__aenter__.return_value = response
+                    before = {'state': 'armed_home', 'armed_areas': [1, 2]}
+                    command.get_status = AsyncMock(side_effect=[before, updated, updated, updated])
+                    with patch.object(client_module.asyncio, 'sleep', new=AsyncMock()):
+                        with self.assertLogs(PACKAGE + '.base'):
+                            self.assertEqual(await command.disarm_areas([1]), expected)
+                    session.post.assert_called_once()
+                    self.assertIn('bIns0=2&', session.post.call_args.kwargs['data'])
+
+    async def test_html_disarm_can_confirm_a_delayed_status_without_resending(self):
+        async with self.client.command_session('4321') as command:
+            command._auth.is_authenticated.return_value = True
+            response = MagicMock(status=200)
+            response.text = AsyncMock(return_value='<!DOCTYPE html><html>Redirect</html>')
+            session = command._auth.get_session.return_value
+            session.post.return_value.__aenter__.return_value = response
+            before = {'state': 'armed_home', 'armed_areas': [1]}
+            command.get_status = AsyncMock(side_effect=[
+                before, before, {'state': 'disarmed', 'armed_areas': []}])
+            with patch.object(client_module.asyncio, 'sleep', new=AsyncMock()):
+                self.assertTrue(await command.disarm_areas([1]))
+            session.post.assert_called_once()
+
 
 class HAError(Exception):
     pass

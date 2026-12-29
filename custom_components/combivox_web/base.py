@@ -1038,7 +1038,24 @@ class CombivoxWebClient:
                 _LOGGER.debug("Disarm command response: status=%d", response.status)
 
                 if self._user_command and response_text.lstrip().lower().startswith(("<html", "<!doctype")):
-                    _LOGGER.error("User disarm command returned an HTML page instead of a command response")
+                    # Some panels redirect to an HTML page after applying the
+                    # command. HTML alone is neither success nor failure.
+                    # Confirm the complete area transition without resending.
+                    if response.status == 200 and status_data and "armed_areas" in status_data:
+                        before = set(status_data["armed_areas"])
+                        expected = before.difference(areas) if areas else set()
+                        if before != expected:
+                            for attempt in range(3):
+                                if attempt:
+                                    await asyncio.sleep(1)
+                                updated = await self.get_status()
+                                if (updated and "armed_areas" in updated
+                                        and set(updated["armed_areas"]) == expected
+                                        and updated.get("state") not in (
+                                            "triggered", "triggered_gsm_excluded")):
+                                    _LOGGER.info("Disarm confirmed by area status after HTML response")
+                                    return True
+                    _LOGGER.error("User disarm returned HTML and the area transition could not be confirmed")
                     return False
 
                 if response.status == 200:
