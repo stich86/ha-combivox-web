@@ -95,11 +95,14 @@ With `use_user_code` enabled in the integration options, `alarm_control_panel`
 arm/disarm actions authenticate a short-lived client using the PIN supplied by
 the caller. The polling client's credentials and session are not replaced.
 Failed user authentication is returned as an action error; no Master PIN
-fallback is attempted. The user client reuses existing panel metadata without
+fallback is attempted for a supplied PIN. The user client reuses existing panel metadata without
 downloading or persisting configuration with the user's account.
 
-The PIN is required for arming as well as disarming. This includes scripts and
-automations. Scenarios chosen as an alarm mode use the same user client.
+The PIN is required for disarming, including scripts and automations. Arming
+without a PIN continues to use the configured session. If an arming action
+explicitly supplies a non-empty PIN, that user's session is used and a rejected
+PIN does not fall back to the configured account.
+Scenarios chosen as an alarm mode use the client selected by these same rules.
 Standalone buttons and custom services are unchanged and use the configured
 account. The option does not implement Home Assistant user permissions.
 

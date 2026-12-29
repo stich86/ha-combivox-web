@@ -96,10 +96,13 @@ Enable **Use the PIN entered in the Home Assistant alarm panel** in the general
 integration options to forward each arm/disarm request using the supplied PIN.
 The panel validates that PIN through a separate, short-lived authenticated
 session. The configured Master PIN is still used for status/configuration reads.
-An invalid or missing user PIN never falls back to the Master PIN.
+An invalid supplied user PIN never falls back to the Master PIN. Disarming
+always requires a PIN; arming without one keeps using the configured session.
 
-- A PIN is required for **both arming and disarming** when this option is enabled.
-- Alarm actions called by scripts must also supply `data: {code: "USER_PIN"}`.
+- A PIN is required for **disarming**, including actions called by scripts.
+- Arming remains code-free. To explicitly arm as a particular panel user, supply
+  `data: {code: "USER_PIN"}`; the user's session is then used instead of the
+  configured account. An empty arming PIN is treated as no PIN.
 - Four-digit codes are padded to six digits, preserving leading zeros, using the
   same convention as the existing configured PIN.
 - Area-based actions and scenarios selected by the alarm panel use the caller's

@@ -38,7 +38,7 @@
           "code": "Codice PIN master per operazioni di inserimento/disinserimento",
           "scan_interval": "Intervallo di polling stato in secondi (predefinito: 5, range consigliato: 3-20)",
           "enable_custom_bypass": "Seleziona per mostrare la configurazione Esclusione Personalizzata",
-          "use_user_code": "Autentica i comandi di inserimento/disinserimento con il PIN dell'utente. Il PIN viene richiesto anche per inserire. Il PIN master configurato resta usato per il polling e per pulsanti/azioni autonomi."
+          "use_user_code": "Disinserisce con il PIN dell'utente. L'inserimento resta senza codice, ma usa il PIN utente se fornito esplicitamente. L'account configurato resta usato per polling, inserimento senza codice e pulsanti/azioni autonomi."
         }
       },
       "modes": {

@@ -38,7 +38,7 @@
           "code": "Master PIN code for arm/disarm operations",
           "scan_interval": "Status polling interval in seconds (default: 5, recommended range: 3-20)",
           "enable_custom_bypass": "Check this box to show the Custom Bypass configuration",
-          "use_user_code": "Authenticate arm/disarm commands with the supplied user's PIN. A PIN is required for arming too. The configured Master PIN remains in use for polling and standalone buttons/actions."
+          "use_user_code": "Disarm with the supplied user's PIN. Arming stays code-free, but uses the user's PIN when explicitly supplied. The configured account is used for polling, code-free arming and standalone buttons/actions."
         }
       },
       "modes": {

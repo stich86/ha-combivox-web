@@ -219,9 +219,8 @@ class AlarmRoutingTests(unittest.IsolatedAsyncioTestCase):
         self.master.execute_macro.assert_not_called()
 
     async def test_missing_user_pin_is_reported_without_master_fallback(self):
-        for method in (self.panel.async_alarm_disarm, self.panel.async_alarm_arm_night):
-            with self.assertRaises(ValidationError):
-                await method()
+        with self.assertRaises(ValidationError):
+            await self.panel.async_alarm_disarm()
         self.master.disarm_areas.assert_not_awaited()
         self.master.arm_areas.assert_not_awaited()
         self.user.arm_areas.assert_not_awaited()
@@ -243,16 +242,37 @@ class AlarmRoutingTests(unittest.IsolatedAsyncioTestCase):
         await self.panel.async_alarm_disarm(code='123456')
         self.master.disarm_areas.assert_awaited_once_with([1])
 
-    async def test_user_mode_requires_a_pin_for_arming(self):
-        self.assertTrue(self.panel._attr_code_arm_required)
+    async def test_user_mode_preserves_code_free_arming(self):
+        self.assertFalse(self.panel._attr_code_arm_required)
+        await self.panel.async_alarm_arm_night()
+        self.master.arm_areas.assert_awaited_once_with([1], mode='night', arm_mode='immediate')
+        self.assertEqual(self.pins, [])
+        self.user.arm_areas.assert_not_awaited()
 
-    async def test_live_option_update_changes_the_card_pin_requirement(self):
+    async def test_live_option_update_keeps_arming_code_free(self):
         self.panel.async_write_ha_state = MagicMock()
         self.panel.update_use_user_code(False)
         self.assertFalse(self.panel._attr_code_arm_required)
         self.panel.update_use_user_code(True)
-        self.assertTrue(self.panel._attr_code_arm_required)
+        self.assertFalse(self.panel._attr_code_arm_required)
+        self.assertTrue(self.panel.use_user_code)
         self.assertEqual(self.panel.async_write_ha_state.call_count, 2)
+
+    async def test_empty_arming_pin_uses_configured_session(self):
+        await self.panel.async_alarm_arm_home(code='')
+        self.master.arm_areas.assert_awaited_once_with([1], mode='home', arm_mode='normal')
+        self.assertEqual(self.pins, [])
+
+    async def test_rejected_supplied_arming_pin_does_not_use_configured_session(self):
+        @asynccontextmanager
+        async def rejected(code):
+            raise AuthenticationError('Rejected')
+            yield  # pragma: no cover
+        self.master.command_session = rejected
+        with self.assertRaises(ValidationError):
+            await self.panel.async_alarm_arm_home(code='9999')
+        self.master.arm_areas.assert_not_awaited()
+        self.user.arm_areas.assert_not_awaited()
 
 
 class OptionsTests(unittest.TestCase):

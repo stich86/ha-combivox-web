@@ -182,9 +182,9 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
         if enable_bypass:
             self._attr_supported_features |= AlarmControlPanelEntityFeature.ARM_CUSTOM_BYPASS
 
-        # Preserve code-free arming unless per-user command authentication is enabled.
+        # Arming remains code-free; an explicitly supplied PIN is still honored.
         self.use_user_code = use_user_code
-        self._attr_code_arm_required = use_user_code
+        self._attr_code_arm_required = False
 
         _LOGGER.debug("Alarm panel initialized - arm modes: away=%s, home=%s, night=%s, custom_bypass=%s",
                      self.arm_mode_away, self.arm_mode_home, self.arm_mode_night, self.arm_mode_custom_bypass)
@@ -192,7 +192,7 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
     def update_use_user_code(self, enabled: bool) -> None:
         """Update command authentication without replacing polling credentials."""
         self.use_user_code = enabled
-        self._attr_code_arm_required = enabled
+        self._attr_code_arm_required = False
         self.async_write_ha_state()
 
     @asynccontextmanager
@@ -201,6 +201,12 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
         if not self.use_user_code:
             if disarm and (not code or code != self.client.code):
                 raise ServiceValidationError("Invalid disarm PIN")
+            yield self.client
+            return
+
+        if not disarm and code in (None, ""):
+            # Code-free arming is an existing feature. Only an absent PIN may
+            # use the configured session; a supplied but invalid PIN must fail.
             yield self.client
             return
 
