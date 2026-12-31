@@ -137,6 +137,20 @@ ALARM_HEX_TO_AP_STATE ={
     "88": "triggered_gsm_excluded"   # ALARM TRIGGERED (no GSM)
 }
 
+# Some panels also set bit 0x10 of the alarm byte, at rest and while armed.
+# An Amica 64 + AmicaWeb Plus reports 18 at rest and 1A during the exit delay:
+# the 08 and 0A above, plus 0x10. What the bit means is unknown, so state
+# lookups ignore it; the raw byte stays in the alarm_hex attribute.
+ALARM_HEX_IGNORED_BITS = 0x10
+
+
+def alarm_state_key(alarm_hex):
+    """Return the table key for a raw alarm byte, e.g. "18" -> "08"."""
+    try:
+        return f"{int(alarm_hex, 16) & ~ALARM_HEX_IGNORED_BITS & 0xFF:02X}"
+    except (TypeError, ValueError):
+        return alarm_hex
+
 # Domotic module states (commands > 80)
 # Each channel uses 1 byte (2 hex chars)
 DOMOTIC_MODULE_HEX_TO_STATE = {

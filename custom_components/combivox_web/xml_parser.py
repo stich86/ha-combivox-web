@@ -5,9 +5,13 @@ import logging
 import datetime
 from typing import Dict, List, Optional, Any
 
-from .const import ALARM_HEX_TO_AP_STATE
+from .const import ALARM_HEX_TO_AP_STATE, alarm_state_key
 
 _LOGGER = logging.getLogger(__name__)
+
+# Unknown alarm bytes already warned about, so a panel that keeps
+# reporting one logs it once instead of on every poll.
+_UNKNOWN_ALARM_HEX_LOGGED: set = set()
 
 
 def parse_gsm_block(si: str, marker_pos: int) -> Optional[Dict[str, Any]]:
@@ -323,14 +327,20 @@ class CombivoxXMLParser:
                 alarm_hex = si[marker_pos - 32:marker_pos - 30]
 
                 # Use match/case for clean state determination (Python 3.10+)
-                match alarm_hex:
+                match alarm_state_key(alarm_hex):
                     case key if key in ALARM_HEX_TO_AP_STATE:
                         state = ALARM_HEX_TO_AP_STATE[key]
                         alarm_state = state  # For logging
                         _LOGGER.debug("Panel state changed: pos_start=%d pos_end=%d hex=%s state=%s", marker_pos - 32, marker_pos - 30, alarm_hex, alarm_state)
                     case _:
-                        state = f"sconosciuto_{alarm_hex}"
-                        _LOGGER.warning("Unknown panel state: %s (hex value: %s)", alarm_hex, alarm_hex)
+                        # "unknown" is an option of the system status sensor;
+                        # any other value makes Home Assistant reject it.
+                        state = "unknown"
+                        if alarm_hex not in _UNKNOWN_ALARM_HEX_LOGGED:
+                            _UNKNOWN_ALARM_HEX_LOGGED.add(alarm_hex)
+                            _LOGGER.warning("Unknown panel state: %s (hex value: %s); "
+                                            "logged once per Home Assistant start",
+                                            alarm_hex, alarm_hex)
             else:
                 # Fallback: use areas state if no alarm state available
                 status_int = int(status_hex, 16)

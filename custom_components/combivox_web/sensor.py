@@ -86,7 +86,10 @@ class CombivoxSystemStatusSensor(CoordinatorEntity, SensorEntity):
     @property
     def native_value(self) -> str:
         """Return the system status."""
-        return (self.coordinator.data or {}).get("state", "unknown")
+        state = (self.coordinator.data or {}).get("state", "unknown")
+        # An enum sensor must report one of its options, or Home Assistant
+        # raises on every update.
+        return state if state in self._attr_options else "unknown"
 
     @property
     def extra_state_attributes(self) -> Dict[str, Any]:
