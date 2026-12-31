@@ -35,6 +35,7 @@ from .const import (
     CONF_MACRO_CUSTOM_BYPASS,
     CONF_MACRO_DISARM,
     ALARM_HEX_TO_HA_STATE,
+    alarm_state_key,
 )
 from .coordinator import CombivoxDataUpdateCoordinator
 
@@ -246,8 +247,9 @@ class CombivoxAlarmControlPanel(CoordinatorEntity, AlarmControlPanelEntity):
         alarm_hex = (self.coordinator.data or {}).get("alarm_hex", "")
 
         # Check priority alarm states from hex mapping
-        if alarm_hex in ALARM_HEX_TO_HA_STATE:
-            return ALARM_HEX_TO_HA_STATE[alarm_hex]
+        state_key = alarm_state_key(alarm_hex)
+        if state_key in ALARM_HEX_TO_HA_STATE:
+            return ALARM_HEX_TO_HA_STATE[state_key]
 
         # Determine mode from armed areas
         mode = self._determine_current_mode()
