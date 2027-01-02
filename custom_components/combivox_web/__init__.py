@@ -54,6 +54,8 @@ from .const import (
     CONF_IP_ADDRESS,
     CONF_PORT,
     CONF_CODE,
+    CONF_USE_USER_CODE,
+    CONF_REQUIRE_ARM_CODE,
     CONF_AREAS_AWAY,
     CONF_AREAS_HOME,
     CONF_AREAS_NIGHT,
@@ -257,6 +259,8 @@ def _extract_new_config(config_entry: ConfigEntry) -> Dict[str, Any]:
         "arm_mode_custom_bypass": config_entry.options.get(CONF_ARM_MODE_CUSTOM_BYPASS, "normal"),
         "scan_interval": new_scan_interval,
         "enable_bypass": config_entry.options.get(CONF_ENABLE_CUSTOM_BYPASS, False),
+        "use_user_code": config_entry.options.get(CONF_USE_USER_CODE, False),
+        "require_arm_code": config_entry.options.get(CONF_REQUIRE_ARM_CODE, False),
     }
 
 
@@ -287,6 +291,8 @@ def _get_current_config(alarm_panel) -> Dict[str, Any]:
             "arm_mode_night": "normal",
             "arm_mode_custom_bypass": "normal",
             "enable_bypass": False,
+            "use_user_code": False,
+            "require_arm_code": False,
         }
 
 
@@ -306,6 +312,8 @@ def _get_current_config(alarm_panel) -> Dict[str, Any]:
         "arm_mode_night": alarm_panel.arm_mode_night,
         "arm_mode_custom_bypass": alarm_panel.arm_mode_custom_bypass,
         "enable_bypass": alarm_panel.enable_bypass,
+        "use_user_code": alarm_panel.use_user_code,
+        "require_arm_code": alarm_panel.require_arm_code,
     }
 
 
@@ -360,6 +368,8 @@ def _detect_changes(new_config: Dict[str, Any], current_config: Dict[str, Any],
         "arm_modes": arm_modes_changed,
         "scan_interval": scan_interval_changed,
         "enable_bypass": enable_bypass_changed,
+        "use_user_code": new_config["use_user_code"] != current_config["use_user_code"],
+        "require_arm_code": new_config["require_arm_code"] != current_config["require_arm_code"],
     }
 
 
@@ -377,6 +387,12 @@ async def _apply_changes(hass: HomeAssistant, config_entry: ConfigEntry,
     """
     alarm_panel = _get_alarm_panel_entity(hass, config_entry)
     coordinator = hass.data.get(DOMAIN, {}).get(config_entry.entry_id, {}).get(DATA_COORDINATOR)
+
+    if changes["use_user_code"] and alarm_panel:
+        alarm_panel.update_use_user_code(new_config["use_user_code"])
+
+    if changes["require_arm_code"] and alarm_panel:
+        alarm_panel.update_require_arm_code(new_config["require_arm_code"])
 
     if changes["enable_bypass"]:
         _LOGGER.info("Custom bypass option changed - updating alarm panel entity features to: %s", new_config["enable_bypass"])

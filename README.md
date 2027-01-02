@@ -86,10 +86,45 @@ After initial setup, click **Configure** on the integration to access advanced o
 - **Scan Interval**: Polling interval in seconds (1-300, default: 5)
 - **Code**: Master Code used to authenticate and arm\disarm areas and macros
 
-> **⚠️ Important Note about Alarm Control Panel PIN Code:**
-> Home Assistant requires a PIN code to be set in the alarm control panel UI to disarm (this is a HA requirement).
-> The code you enter in the alarm panel interface will be checked against the **Master Code** before executing disarm action, if the code provided doesn't match with the **Master Code** disarm action will not be performed.
-> All arm/disarm commands will use the **Master Code** configured here in the integration options.
+By default, the alarm card's disarm PIN is checked against the configured Master
+PIN and commands use the integration's configured session. Arming does not
+require a PIN in this legacy mode.
+
+#### Per-user command PINs (optional)
+
+Enable **Use the PIN entered in the Home Assistant alarm panel** in the general
+integration options to forward each arm/disarm request using the supplied PIN.
+The panel validates that PIN through a separate, short-lived authenticated
+session. The configured Master PIN is still used for status/configuration reads.
+An invalid supplied user PIN never falls back to the Master PIN. Disarming
+always requires a PIN. Arming without one keeps using the configured session
+unless **Require a PIN for arming** is enabled.
+
+- A PIN is required for **disarming**, including actions called by scripts.
+- Arming is code-free by default. To explicitly arm as a particular panel user, supply
+  `data: {code: "USER_PIN"}`; the user's session is then used instead of the
+  configured account. An empty arming PIN is treated as no PIN.
+- **Require a PIN for arming** is a separate option, off by default. When on,
+  the card requests a PIN (`code_arm_required: true`) and scripts/actions must
+  supply one too. This requirement is enforced by the integration, not just
+  the card. With per-user PINs enabled, the panel validates it in the user's
+  session; otherwise it must match the configured Master PIN.
+- Four-digit codes are padded to six digits, preserving leading zeros, using the
+  same convention as the existing configured PIN.
+- Area-based actions and scenarios selected by the alarm panel use the caller's
+  session, including disarming while triggered. User command sessions are
+  serialized and closed after use; entered PINs are not saved to configuration.
+- Standalone scenario/bypass/command buttons and custom services still use the
+  configured account. This option is **not** per-Home-Assistant-user access
+  control for those other entities.
+- The user must be allowed to log into the module's web interface and perform
+  the requested operation. Available areas, audit attribution, multiple-session
+  behavior and permissions must be verified on the actual module/firmware.
+
+The default is off, preserving existing installations and code-free arming.
+
+Both options can be changed without restarting the integration. Requiring an
+arming PIN does not change the separate per-user session setting.
 
 #### Area Configuration
 - **Areas for Away Mode**: Multi-select of area names for away arming

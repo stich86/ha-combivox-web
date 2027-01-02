@@ -31,12 +31,16 @@
         "data": {
           "code": "Codice PIN Master",
           "scan_interval": "Intervallo Polling Stato (secondi)",
-          "enable_custom_bypass": "Abilita Esclusione Personalizzata"
+          "enable_custom_bypass": "Abilita Esclusione Personalizzata",
+          "use_user_code": "Usa il PIN inserito nel pannello antifurto di Home Assistant",
+          "require_arm_code": "Richiedi PIN per l'inserimento"
         },
         "data_description": {
           "code": "Codice PIN master per operazioni di inserimento/disinserimento",
           "scan_interval": "Intervallo di polling stato in secondi (predefinito: 5, range consigliato: 3-20)",
-          "enable_custom_bypass": "Seleziona per mostrare la configurazione Esclusione Personalizzata"
+          "enable_custom_bypass": "Seleziona per mostrare la configurazione Esclusione Personalizzata",
+          "use_user_code": "Invia il PIN fornito alla centrale usando la sessione dell'utente. L'account configurato resta usato per polling, inserimento senza codice se consentito e pulsanti/azioni autonomi.",
+          "require_arm_code": "Disattivo per default. Se attivo, la card richiede il PIN e i comandi di inserimento senza PIN vengono rifiutati. Il PIN viene verificato dalla centrale in modalità multiutente, altrimenti confrontato con quello configurato."
         }
       },
       "modes": {

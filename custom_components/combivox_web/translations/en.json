@@ -31,12 +31,16 @@
         "data": {
           "code": "Master PIN Code",
           "scan_interval": "Status Poll Interval (seconds)",
-          "enable_custom_bypass": "Enable custom bypass"
+          "enable_custom_bypass": "Enable custom bypass",
+          "use_user_code": "Use the PIN entered in the Home Assistant alarm panel",
+          "require_arm_code": "Require a PIN for arming"
         },
         "data_description": {
           "code": "Master PIN code for arm/disarm operations",
           "scan_interval": "Status polling interval in seconds (default: 5, recommended range: 3-20)",
-          "enable_custom_bypass": "Check this box to show the Custom Bypass configuration"
+          "enable_custom_bypass": "Check this box to show the Custom Bypass configuration",
+          "use_user_code": "Send a supplied PIN to the panel using the user's own session. The configured account remains in use for polling, permitted code-free arming and standalone buttons/actions.",
+          "require_arm_code": "Off by default. When on, the alarm card asks for a PIN and arm actions without one are rejected. The PIN is validated by the panel in per-user mode, otherwise against the configured PIN."
         }
       },
       "modes": {

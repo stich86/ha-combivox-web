@@ -4,11 +4,13 @@ import asyncio
 import json
 import logging
 import os
+from contextlib import asynccontextmanager
 from typing import Dict, List, Optional, Any
 
 import aiohttp
 
 from .auth import CombivoxAuth
+from .exceptions import CombivoxAuthenticationError
 from .const import (
     STATUS_URL,
     JSCRIPT9_URL,
@@ -69,6 +71,8 @@ class CombivoxWebClient:
 
         # Authentication
         self._auth = CombivoxAuth(ip_address, code, port, timeout)
+        self._command_lock = asyncio.Lock()
+        self._user_command = False
 
         # XML Parser
         self._parser = CombivoxXMLParser()
@@ -81,6 +85,44 @@ class CombivoxWebClient:
         self._commands_config: List[Dict[str, Any]] = []
         self._zone_ids: List[int] = []  # Active zone IDs from numZoneProg.xml
         self._device_info: Optional[Dict[str, Any]] = None
+
+    @asynccontextmanager
+    async def command_session(self, code: str):
+        """Use a caller's PIN in an isolated, short-lived command session.
+
+        Never replace the polling client's credentials or persist the caller's
+        PIN. Commands on this client are serialized to avoid interleaving the
+        panel's multi-request command sequences.
+        """
+        if (
+            not isinstance(code, str)
+            or not code.isascii()
+            or not code.isdigit()
+            or not 4 <= len(code) <= 8
+        ):
+            raise CombivoxAuthenticationError("A valid user PIN is required")
+
+        async with self._command_lock:
+            command_client = CombivoxWebClient(
+                self.ip_address, code.ljust(6, "0"), self.port,
+                timeout=self.timeout,
+            )
+            command_client._user_command = True
+            # Reuse panel metadata, without downloading or writing configuration
+            # with a user's more limited account.
+            for attribute in (
+                "_zones_config", "_areas_config", "_area_name_map",
+                "_macros_config", "_commands_config", "_zone_ids", "_device_info",
+            ):
+                setattr(command_client, attribute, getattr(self, attribute))
+            try:
+                if not await command_client._auth.authenticate():
+                    raise CombivoxAuthenticationError(
+                        "The panel rejected the supplied user PIN"
+                    )
+                yield command_client
+            finally:
+                await command_client.close()
 
     def is_config_loaded(self) -> bool:
         """
@@ -862,14 +904,16 @@ class CombivoxWebClient:
             if cookie:
                 headers["Cookie"] = cookie
 
-            _LOGGER.debug("Arm command: URL=%s, cookie=%s, payload=%s",
-                         url, cookie, payload)
+            _LOGGER.debug("Sending arm command")
 
             async with session.post(url, headers=headers, data=payload, timeout=self.timeout) as response:
                 response_text = await response.text()
 
-                _LOGGER.debug("Arm command response: status=%d, body=%s",
-                             response.status, response_text)
+                _LOGGER.debug("Arm command response: status=%d", response.status)
+
+                if self._user_command and response_text.lstrip().lower().startswith(("<html", "<!doctype")):
+                    _LOGGER.error("User arm command returned an HTML page instead of a command response")
+                    return False
 
                 if response.status == 200:
                     # Build area names list for logging (O(1) lookup using cache)
@@ -919,6 +963,11 @@ class CombivoxWebClient:
 
             # Get current status to check alarm state
             status_data = await self.get_status()
+            if self._user_command and not status_data:
+                # Do not fall back to a full disarm when the user's session
+                # cannot read the areas needed for selective disarming.
+                _LOGGER.error("Cannot read panel status for user disarm")
+                return False
 
             # Check if panel is in triggered state
             if status_data:
@@ -981,14 +1030,33 @@ class CombivoxWebClient:
             if cookie:
                 headers["Cookie"] = cookie
 
-            _LOGGER.debug("Disarm command: URL=%s, cookie=%s, payload=%s",
-                         url, cookie, payload)
+            _LOGGER.debug("Sending disarm command")
 
             async with session.post(url, headers=headers, data=payload, timeout=self.timeout) as response:
                 response_text = await response.text()
 
-                _LOGGER.debug("Disarm command response: status=%d, body=%s",
-                             response.status, response_text)
+                _LOGGER.debug("Disarm command response: status=%d", response.status)
+
+                if self._user_command and response_text.lstrip().lower().startswith(("<html", "<!doctype")):
+                    # Some panels redirect to an HTML page after applying the
+                    # command. HTML alone is neither success nor failure.
+                    # Confirm the complete area transition without resending.
+                    if response.status == 200 and status_data and "armed_areas" in status_data:
+                        before = set(status_data["armed_areas"])
+                        expected = before.difference(areas) if areas else set()
+                        if before != expected:
+                            for attempt in range(3):
+                                if attempt:
+                                    await asyncio.sleep(1)
+                                updated = await self.get_status()
+                                if (updated and "armed_areas" in updated
+                                        and set(updated["armed_areas"]) == expected
+                                        and updated.get("state") not in (
+                                            "triggered", "triggered_gsm_excluded")):
+                                    _LOGGER.info("Disarm confirmed by area status after HTML response")
+                                    return True
+                    _LOGGER.error("User disarm returned HTML and the area transition could not be confirmed")
+                    return False
 
                 if response.status == 200:
                     # Build area names list for logging (O(1) lookup using cache)
@@ -1179,8 +1247,7 @@ class CombivoxWebClient:
 
                 url = f"{self.base_url}{REQPROG_URL}?req=255"
 
-                _LOGGER.debug("Phase 1 attempt %d/%d: POST req=255 with hash %s...",
-                             attempt, max_req255_retries, current_hash[:20] if current_hash else "None")
+                _LOGGER.debug("Phase 1 attempt %d/%d", attempt, max_req255_retries)
 
                 async with session.post(url, headers=headers, data=payload, timeout=self.timeout) as response:
                     response_text = await response.text()
@@ -1231,8 +1298,7 @@ class CombivoxWebClient:
 
                 url = f"{self.base_url}{REQPROG_URL}?req=0"
 
-                _LOGGER.debug("Phase 2 attempt %d/%d: POST req=0 with SAME hash %s...",
-                             attempt, max_req0_retries, current_hash[:20])
+                _LOGGER.debug("Phase 2 attempt %d/%d", attempt, max_req0_retries)
 
                 async with session.post(url, headers=headers, data=payload, timeout=self.timeout) as response:
                     response_text = await response.text()
@@ -1301,13 +1367,11 @@ class CombivoxWebClient:
             payload = f"comandi={macro_id};auto;{self.code};"
 
             macro_desc = f"({macro_name})" if macro_name else f"({macro_id})"
-            _LOGGER.debug("Execute macro %d %s: URL=%s, payload=%s",
-                         macro_id, macro_desc, url, payload)
+            _LOGGER.debug("Executing macro %d %s", macro_id, macro_desc)
 
             async with session.post(url, headers=headers, data=payload, timeout=self.timeout) as response:
                 response_text = await response.text()
-                _LOGGER.debug("Response: status=%d, body=%s",
-                             response.status, response_text[:200] if response_text else "None")
+                _LOGGER.debug("Macro response: status=%d", response.status)
 
                 if response.status == 200:
                     # Parse XML response: <nc>31</nc> means success
@@ -1330,8 +1394,7 @@ class CombivoxWebClient:
                         _LOGGER.warning("Macro response does not contain <nc> tag")
                         return False
                 else:
-                    _LOGGER.error("Macro command failed: HTTP %d, response=%s, payload=%s",
-                                response.status, response_text[:200] if response_text else "None", payload)
+                    _LOGGER.error("Macro command failed: HTTP %d", response.status)
                     return False
 
         except Exception as e:
